@@ -278,6 +278,12 @@ services:
     env_file:
       - .env
     environment:
+      # Web Authentication (Login Form)
+      AUTH_TYPE: "LOGIN_FORM"
+      SPRING_SECURITY_USER_NAME: ${KAFKA_UI_USERNAME}
+      SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_PASSWORD}
+      
+      # Kafka Cluster Connection
       KAFKA_CLUSTERS_0_NAME: local-sasl-ssl
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-broker-1:29092
       KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2281  # Use SSL port

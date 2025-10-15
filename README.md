@@ -53,6 +53,11 @@
 - SASL DIGEST-MD5 authentication
 - Docker network isolation
 
+### 5. **Kafka UI Authentication**
+- Login form authentication
+- Protects web dashboard access
+- Environment-based credentials
+
 ## Prerequisites
 
 - Docker & Docker Compose
@@ -192,6 +197,10 @@ KAFKA_INTERNODE_PASSWORD=your-internode-password
 MANAGER_KEUANGAN_PASSWORD=your-manager-password
 FRESHGRADUATE_KEUANGAN_PASSWORD=your-junior-password
 CEO_PASSWORD=your-ceo-password
+
+# Kafka UI web authentication
+KAFKA_UI_USERNAME=admin
+KAFKA_UI_PASSWORD=your-ui-password
 ```
 
 **⚠️ SECURITY WARNING:** Never commit `.env` file to version control!
@@ -370,16 +379,26 @@ docker exec -it kafka-broker-1 kafka-console-consumer \
 
 Access web interface at: **http://localhost:8080**
 
-**Default credentials:**
-- Username: `admin`
-- Password: (value from `KAFKA_ADMIN_PASS` in .env)
+### Authentication
 
-**Features:**
+Kafka UI is protected with login form authentication.
+
+**Login Credentials:**
+- Username: Value from `KAFKA_UI_USERNAME` in .env (default: `admin`)
+- Password: Value from `KAFKA_UI_PASSWORD` in .env
+
+**Note:** 
+- Web login credentials are separate from Kafka user credentials
+- The dashboard connects to Kafka using the `admin` Kafka user (configured in docker-compose.yml)
+- Basic authentication does not support RBAC (all logged-in users have full access)
+
+### Features
 - Topic management
 - Consumer group monitoring
 - Message browser
 - Broker metrics
 - ACL viewer
+- Schema registry (if configured)
 
 ## Troubleshooting
 
