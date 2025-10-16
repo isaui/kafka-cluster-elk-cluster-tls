@@ -1,0 +1,44 @@
+{
+  "name": "postgres-audit-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "audituser",
+    "database.password": "auditpass123",
+    "database.dbname": "auditdb",
+    "database.server.name": "audit-db-server",
+    
+    "plugin.name": "pgoutput",
+    "slot.name": "debezium_audit_slot",
+    "publication.name": "debezium_publication",
+    
+    "table.include.list": "audit.user_activities,audit.transaction_logs,audit.system_events",
+    
+    "topic.prefix": "db-audit",
+    "topic.creation.default.partitions": 3,
+    "topic.creation.default.replication.factor": 3,
+    
+    "snapshot.mode": "initial",
+    
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+    
+    "transforms": "unwrap",
+    "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+    "transforms.unwrap.drop.tombstones": "false",
+    "transforms.unwrap.delete.handling.mode": "rewrite",
+    "transforms.unwrap.add.fields": "op,table,source.ts_ms",
+    
+    "heartbeat.interval.ms": "10000",
+    "heartbeat.topics.prefix": "__debezium-heartbeat",
+    
+    "errors.tolerance": "none",
+    "errors.log.enable": "true",
+    "errors.log.include.messages": "true"
+  }
+}

@@ -297,6 +297,270 @@ services:
     networks:
       - kafka-network
 
+  # ============================================================
+  # PostgreSQL Database (for Debezium CDC)
+  # ============================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: postgres
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    command: >
+      postgres
+      -c wal_level=logical
+      -c max_wal_senders=10
+      -c max_replication_slots=10
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./config/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - kafka-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================
+  # Debezium Connect (CDC for PostgreSQL)
+  # ============================================================
+  debezium-connect:
+    image: debezium/connect:2.5
+    container_name: debezium-connect
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-broker-1:
+        condition: service_started
+      kafka-broker-2:
+        condition: service_started
+      kafka-broker-3:
+        condition: service_started
+      kafka-acl-setup:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka-broker-1:29092,kafka-broker-2:29192,kafka-broker-3:29292
+      GROUP_ID: debezium-cluster
+      CONFIG_STORAGE_TOPIC: debezium_connect_configs
+      OFFSET_STORAGE_TOPIC: debezium_connect_offsets
+      STATUS_STORAGE_TOPIC: debezium_connect_statuses
+      
+      # Kafka security
+      CONNECT_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required username="${DEBEZIUM_USER}" password="${DEBEZIUM_PASSWORD}";
+      CONNECT_SSL_TRUSTSTORE_LOCATION: /kafka/secrets/kafka-broker-1.truststore.p12
+      CONNECT_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+      CONNECT_SSL_TRUSTSTORE_TYPE: PKCS12
+      CONNECT_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # Producer security
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_PRODUCER_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_PRODUCER_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required username="${DEBEZIUM_USER}" password="${DEBEZIUM_PASSWORD}";
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_LOCATION: /kafka/secrets/kafka-broker-1.truststore.p12
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_TYPE: PKCS12
+      CONNECT_PRODUCER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # Consumer security
+      CONNECT_CONSUMER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_CONSUMER_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_CONSUMER_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required username="${DEBEZIUM_USER}" password="${DEBEZIUM_PASSWORD}";
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_LOCATION: /kafka/secrets/kafka-broker-1.truststore.p12
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_TYPE: PKCS12
+      CONNECT_CONSUMER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # Key and value converters
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      
+      # Basic config (no resilience)
+      CONNECT_REST_ADVERTISED_HOST_NAME: debezium-connect
+      CONNECT_PLUGIN_PATH: /kafka/connect
+    volumes:
+      - ./secrets/brokers:/kafka/secrets:ro
+      - ./config/debezium:/config:ro
+    networks:
+      - kafka-network
+
+  # ============================================================
+  # Debezium Connector Setup
+  # ============================================================
+  debezium-setup:
+    image: debezium/connect:2.5
+    container_name: debezium-setup
+    depends_on:
+      debezium-connect:
+        condition: service_started
+    env_file:
+      - .env
+    volumes:
+      - ./scripts/setup-debezium-connector.sh:/setup-debezium-connector.sh:ro
+      - ./config/debezium:/config:ro
+    command: bash /setup-debezium-connector.sh
+    networks:
+      - kafka-network
+    restart: "no"
+
+  # ============================================================
+  # Elasticsearch (Single Node - Basic Setup)
+  # ============================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: elasticsearch
+    environment:
+      - node.name=elasticsearch
+      - cluster.name=${ELASTIC_CLUSTER_NAME}
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    networks:
+      - kafka-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ============================================================
+  # Logstash (Kafka Consumer -> Elasticsearch Producer)
+  # ============================================================
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.11.0
+    container_name: logstash
+    depends_on:
+      elasticsearch-init:
+        condition: service_completed_successfully
+      kafka-broker-1:
+        condition: service_started
+      kafka-broker-2:
+        condition: service_started
+      kafka-broker-3:
+        condition: service_started
+    env_file:
+      - .env
+    ports:
+      - "9600:9600"
+      - "5044:5044"
+    environment:
+      - XPACK_MONITORING_ENABLED=false
+      - LOGSTASH_USER=${LOGSTASH_USER}
+      - LOGSTASH_PASSWORD=${LOGSTASH_PASSWORD}
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+    volumes:
+      - ./config/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml
+      - ./config/logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./secrets/brokers:/usr/share/logstash/config/certs:ro
+      - logstash-data:/usr/share/logstash/data
+    networks:
+      - kafka-network
+
+  # ============================================================
+  # Elasticsearch Init (Setup kibana_system user)
+  # ============================================================
+  elasticsearch-init:
+    image: curlimages/curl:latest
+    container_name: elasticsearch-init
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    env_file:
+      - .env
+    volumes:
+      - ./scripts/setup-elasticsearch-users.sh:/setup-elasticsearch-users.sh:ro
+    networks:
+      - kafka-network
+    entrypoint: ["/bin/sh", "/setup-elasticsearch-users.sh"]
+
+  # ============================================================
+  # Kibana (Elasticsearch Dashboard)
+  # ============================================================
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.11.0
+    container_name: kibana
+    depends_on:
+      elasticsearch-init:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    ports:
+      - "5601:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${ELASTIC_PASSWORD}
+      - XPACK_SECURITY_ENABLED=true
+    networks:
+      - kafka-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ============================================================
+  # App Log Simulator (Optional - for testing)
+  # ============================================================
+  app-log-simulator:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        WORKDIR /app
+        RUN pip install kafka-python
+        COPY scripts/app-log-simulator.py /app/
+        COPY secrets/ca/ca-cert.pem /app/certs/
+        CMD ["python", "/app/app-log-simulator.py", "--interval", "3"]
+    container_name: app-log-simulator
+    depends_on:
+      kafka-acl-setup:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      - KAFKA_BROKERS=kafka-broker-1:29092,kafka-broker-2:29192,kafka-broker-3:29292
+      - KAFKA_TOPIC=app-logs
+      - KAFKA_USER=ceo
+      - KAFKA_PASSWORD=${CEO_PASSWORD}
+      - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+    volumes:
+      - ./secrets/ca:/app/certs:ro
+    networks:
+      - kafka-network
+    restart: unless-stopped
+
 networks:
   kafka-network:
     driver: bridge
+
+volumes:
+  postgres-data:
+  elasticsearch-data:
+  logstash-data:

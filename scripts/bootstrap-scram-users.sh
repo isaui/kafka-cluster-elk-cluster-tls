@@ -89,4 +89,28 @@ kafka-configs --zookeeper $ZK_HOST \
 
 echo "✅ User 'ceo' credentials added to ZooKeeper"
 
+echo "Creating SCRAM user: debezium"
+
+# Add Debezium user for CDC (producer to db-audit topics)
+kafka-configs --zookeeper $ZK_HOST \
+  --zk-tls-config-file /tmp/zk-tls.properties \
+  --alter \
+  --add-config "SCRAM-SHA-256=[password=${DEBEZIUM_PASSWORD}]" \
+  --entity-type users \
+  --entity-name "debezium"
+
+echo "✅ User 'debezium' credentials added to ZooKeeper"
+
+echo "Creating SCRAM user: logstash"
+
+# Add Logstash user for consuming from Kafka and sending to Elasticsearch
+kafka-configs --zookeeper $ZK_HOST \
+  --zk-tls-config-file /tmp/zk-tls.properties \
+  --alter \
+  --add-config "SCRAM-SHA-256=[password=${LOGSTASH_PASSWORD}]" \
+  --entity-type users \
+  --entity-name "logstash"
+
+echo "✅ User 'logstash' credentials added to ZooKeeper"
+
 echo "SCRAM bootstrap complete. Brokers can now start with SASL authentication."

@@ -1,0 +1,9 @@
+http.host: 0.0.0.0
+http.port: 9600
+log.level: info
+path.config: /usr/share/logstash/pipeline
+path.logs: /usr/share/logstash/logs
+pipeline.batch.delay: 50
+pipeline.batch.size: 125
+pipeline.workers: 2
+xpack.monitoring.enabled: false
