@@ -117,34 +117,23 @@ echo ""
 echo "Setting up ACLs for: ceo"
 echo "Permissions: FULL ACCESS to ALL topics and operations"
 
-# Allow ALL operations on ALL topics (empty prefix = match all)
+# Allow ALL operations on ALL topics (wildcard *)
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
   --allow-principal "User:ceo" \
   --operation All \
-  --topic '' \
-  --resource-pattern-type prefixed
+  --topic '*'
 
-# Also allow literal wildcard (in case topic named '*' exists)
+# Allow ALL operations on ALL consumer groups (wildcard *)
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
   --allow-principal "User:ceo" \
   --operation All \
-  --topic '*' \
-  --resource-pattern-type literal
+  --group '*'
 
-# Allow ALL operations on ALL consumer groups (empty prefix = match all)
-kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
-  $COMMAND_CONFIG \
-  --add \
-  --allow-principal "User:ceo" \
-  --operation All \
-  --group '' \
-  --resource-pattern-type prefixed
-
-# Allow CLUSTER operations (for admin tasks)
+# Allow ALL cluster operations
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -152,7 +141,15 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --operation All \
   --cluster
 
-echo "✅ ACLs for ceo configured (God Mode - ALL topics/groups)"
+# Allow ALL transactional IDs (for EOS producers)
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:ceo" \
+  --operation All \
+  --transactional-id '*'
+
+echo "✅ ACLs for ceo configured (God Mode - ALL resources)"
 
 # ============================================================
 # ACLs for Debezium (Producer to db-audit* topics)
@@ -161,7 +158,15 @@ echo ""
 echo "Setting up ACLs for: debezium"
 echo "Permissions: Write to db-audit* topics (CDC from PostgreSQL)"
 
-# Allow WRITE on db-audit* topics
+# Allow WRITE on literal 'db-audit' topic
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:debezium" \
+  --operation Write \
+  --topic 'db-audit'
+
+# Allow WRITE on db-audit* prefixed topics
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -170,7 +175,15 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --topic 'db-audit' \
   --resource-pattern-type prefixed
 
-# Allow DESCRIBE on db-audit* topics
+# Allow DESCRIBE on literal 'db-audit' topic
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:debezium" \
+  --operation Describe \
+  --topic 'db-audit'
+
+# Allow DESCRIBE on db-audit* prefixed topics
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -179,7 +192,15 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --topic 'db-audit' \
   --resource-pattern-type prefixed
 
-# Allow CREATE on db-audit* topics
+# Allow CREATE on literal 'db-audit' topic
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:debezium" \
+  --operation Create \
+  --topic 'db-audit'
+
+# Allow CREATE on db-audit* prefixed topics
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -270,7 +291,15 @@ echo ""
 echo "Setting up ACLs for: logstash"
 echo "Permissions: Read from db-audit* and app-logs topics"
 
-# Allow READ on db-audit* topics
+# Allow READ on literal 'db-audit' topic (exact match)
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:logstash" \
+  --operation Read \
+  --topic 'db-audit'
+
+# Allow READ on db-audit* prefixed topics (e.g., db-audit.users, db-audit.orders)
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -287,7 +316,15 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --operation Read \
   --topic 'app-logs'
 
-# Allow DESCRIBE on topics
+# Allow DESCRIBE on literal 'db-audit' topic
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:logstash" \
+  --operation Describe \
+  --topic 'db-audit'
+
+# Allow DESCRIBE on db-audit* prefixed topics
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -296,6 +333,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --topic 'db-audit' \
   --resource-pattern-type prefixed
 
+# Allow DESCRIBE on app-logs topic
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -303,7 +341,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --operation Describe \
   --topic 'app-logs'
 
-# Allow consumer group operations
+# Allow consumer group operations (READ + DESCRIBE)
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
@@ -311,7 +349,14 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --operation Read \
   --group 'logstash-consumer-group'
 
-echo "✅ ACLs for logstash configured"
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:logstash" \
+  --operation Describe \
+  --group 'logstash-consumer-group'
+
+echo "✅ ACLs for logstash configured (literal + prefixed patterns)"
 
 # ============================================================
 # List all ACLs

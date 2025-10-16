@@ -457,12 +457,8 @@ services:
     depends_on:
       elasticsearch-init:
         condition: service_completed_successfully
-      kafka-broker-1:
-        condition: service_started
-      kafka-broker-2:
-        condition: service_started
-      kafka-broker-3:
-        condition: service_started
+      kafka-acl-setup:
+        condition: service_completed_successfully
     env_file:
       - .env
     ports:
