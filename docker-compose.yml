@@ -450,10 +450,44 @@ services:
 
   # ============================================================
   # Logstash (Kafka Consumer -> Elasticsearch Producer)
+  # Commented out. Use Kafka Connect Elasticsearch Sink instead.
   # ============================================================
-  logstash:
-    image: docker.elastic.co/logstash/logstash:8.11.0
-    container_name: logstash
+  # logstash:
+  #   image: docker.elastic.co/logstash/logstash:8.11.0
+  #   container_name: logstash
+  #   depends_on:
+  #     elasticsearch-init:
+  #       condition: service_completed_successfully
+  #     kafka-acl-setup:
+  #       condition: service_completed_successfully
+  #   env_file:
+  #     - .env
+  #   ports:
+  #     - "9600:9600"
+  #     - "5044:5044"
+  #   environment:
+  #     - XPACK_MONITORING_ENABLED=false
+  #     - CONNECTOR_USER=${CONNECTOR_USER}
+  #     - CONNECTOR_PASSWORD=${CONNECTOR_PASSWORD}
+  #     - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+  #     - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+  #   volumes:
+  #     - ./config/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml
+  #     - ./config/logstash/pipeline:/usr/share/logstash/pipeline:ro
+  #     - ./secrets/brokers:/usr/share/logstash/config/certs:ro
+  #     - logstash-data:/usr/share/logstash/data
+  #   networks:
+  #     - kafka-network
+  # ============================================================
+  # Kafka Connect for Elasticsearch Sink (Replaces Logstash)
+  # Provides transactional guarantee: commit ONLY after ES write success
+  # ============================================================
+  kafka-connect-es:
+    build:
+      context: ./docker/kafka-connect
+      dockerfile: Dockerfile
+    image: kafka-connect-es-custom:latest
+    container_name: kafka-connect-es
     depends_on:
       elasticsearch-init:
         condition: service_completed_successfully
@@ -461,22 +495,125 @@ services:
         condition: service_completed_successfully
     env_file:
       - .env
-    ports:
-      - "9600:9600"
-      - "5044:5044"
-    environment:
-      - XPACK_MONITORING_ENABLED=false
-      - LOGSTASH_USER=${LOGSTASH_USER}
-      - LOGSTASH_PASSWORD=${LOGSTASH_PASSWORD}
-      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
-      - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
-    volumes:
-      - ./config/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml
-      - ./config/logstash/pipeline:/usr/share/logstash/pipeline:ro
-      - ./secrets/brokers:/usr/share/logstash/config/certs:ro
-      - logstash-data:/usr/share/logstash/data
     networks:
       - kafka-network
+    ports:
+      - "8084:8083"
+    environment:
+      # Connect Configuration
+      CONNECT_BOOTSTRAP_SERVERS: kafka-broker-1:29092,kafka-broker-2:29192,kafka-broker-3:29292
+      CONNECT_REST_PORT: 8083
+      CONNECT_REST_ADVERTISED_HOST_NAME: kafka-connect-es
+      CONNECT_GROUP_ID: kafka-connect-es-group
+      CONNECT_CONFIG_STORAGE_TOPIC: _kafka-connect-es-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _kafka-connect-es-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _kafka-connect-es-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 3
+      
+      # Converter Configuration
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      
+      # Internal Converter
+      CONNECT_INTERNAL_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_INTERNAL_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      
+      # SASL/SSL Configuration for Kafka
+      CONNECT_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="${CONNECTOR_USER}" password="${CONNECTOR_PASSWORD}";'
+      CONNECT_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-1.truststore.p12
+      CONNECT_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+      CONNECT_SSL_TRUSTSTORE_TYPE: PKCS12
+      CONNECT_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # Producer/Consumer overrides
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_PRODUCER_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_PRODUCER_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="${CONNECTOR_USER}" password="${CONNECTOR_PASSWORD}";'
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-1.truststore.p12
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_TYPE: PKCS12
+      CONNECT_PRODUCER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      CONNECT_CONSUMER_SECURITY_PROTOCOL: SASL_SSL
+      CONNECT_CONSUMER_SASL_MECHANISM: SCRAM-SHA-256
+      CONNECT_CONSUMER_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="${CONNECTOR_USER}" password="${CONNECTOR_PASSWORD}";'
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-1.truststore.p12
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_TYPE: PKCS12
+      CONNECT_CONSUMER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # Logging
+      CONNECT_LOG4J_ROOT_LOGLEVEL: INFO
+      CONNECT_LOG4J_LOGGERS: org.apache.kafka.connect=INFO
+      
+      # Plugin path
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
+    
+    volumes:
+      - ./secrets/brokers:/etc/kafka/secrets:ro
+      - ./config/kafka-connect:/opt/config:ro
+    
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8083/"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # ============================================================
+  # Setup job for Elasticsearch Sink Connector
+  # ============================================================
+  kafka-connect-es-setup:
+    image: curlimages/curl:latest
+    container_name: kafka-connect-es-setup
+    depends_on:
+      kafka-connect-es:
+        condition: service_healthy
+    env_file:
+      - .env
+    networks:
+      - kafka-network
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./config/kafka-connect:/opt/config:ro
+    command:
+      - sh
+      - /scripts/setup-elasticsearch-sink.sh
+    restart: "no"
+
+  # ============================================================
+  # Kafka Connect Watchdog (Auto-restart failed tasks)
+  # ============================================================
+  kafka-connect-watchdog:
+    build:
+      context: ./docker/watchdog
+      dockerfile: Dockerfile
+    container_name: kafka-connect-watchdog
+    depends_on:
+      kafka-connect-es-setup:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    networks:
+      - kafka-network
+    volumes:
+      - ./scripts/connector-watchdog.sh:/watchdog.sh:ro
+    environment:
+      CONNECT_URL: "http://kafka-connect-es:8083"
+      ES_URL: "http://elasticsearch:9200"
+      ES_USERNAME: "elastic"
+      ES_PASSWORD: "${ELASTIC_PASSWORD}"
+      CONNECTOR_NAME: "elasticsearch-sink-connector"
+      CHECK_INTERVAL: "120"
+    command: ["/bin/bash", "/watchdog.sh"]
+    restart: unless-stopped
 
   # ============================================================
   # Elasticsearch Init (Setup kibana_system user)
@@ -521,6 +658,8 @@ services:
       timeout: 10s
       retries: 5
 
+  
+
   # ============================================================
   # App Log Simulator (Optional - for testing)
   # ============================================================
@@ -546,8 +685,37 @@ services:
       - KAFKA_USER=ceo
       - KAFKA_PASSWORD=${CEO_PASSWORD}
       - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - KAFKA_CA_CERT=/app/certs/ca-cert.pem  # Override for container
     volumes:
       - ./secrets/ca:/app/certs:ro
+    networks:
+      - kafka-network
+    restart: unless-stopped
+
+  # ============================================================
+  # DB Data Generator (Optional - for testing Debezium CDC)
+  # ============================================================
+  db-data-generator:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        WORKDIR /app
+        RUN pip install psycopg2-binary
+        COPY scripts/db-data-generator.py /app/
+        CMD ["python", "/app/db-data-generator.py", "--interval", "3"]
+    container_name: db-data-generator
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
     networks:
       - kafka-network
     restart: unless-stopped

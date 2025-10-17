@@ -285,17 +285,17 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 echo "✅ ACLs for debezium configured"
 
 # ============================================================
-# ACLs for Logstash (Consumer from Kafka, Producer to Elasticsearch)
+# ACLs for Connector User (Kafka Connect - Consumer from Kafka, Producer to Elasticsearch)
 # ============================================================
 echo ""
-echo "Setting up ACLs for: logstash"
+echo "Setting up ACLs for: connector"
 echo "Permissions: Read from db-audit* and app-logs topics"
 
 # Allow READ on literal 'db-audit' topic (exact match)
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Read \
   --topic 'db-audit'
 
@@ -303,7 +303,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Read \
   --topic 'db-audit' \
   --resource-pattern-type prefixed
@@ -312,7 +312,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Read \
   --topic 'app-logs'
 
@@ -320,7 +320,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Describe \
   --topic 'db-audit'
 
@@ -328,7 +328,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Describe \
   --topic 'db-audit' \
   --resource-pattern-type prefixed
@@ -337,7 +337,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Describe \
   --topic 'app-logs'
 
@@ -345,18 +345,66 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Read \
-  --group 'logstash-consumer-group'
+  --group 'connector-consumer-group'
 
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
-  --allow-principal "User:logstash" \
+  --allow-principal "User:connector" \
   --operation Describe \
-  --group 'logstash-consumer-group'
+  --group 'connector-consumer-group'
 
-echo "✅ ACLs for logstash configured (literal + prefixed patterns)"
+echo "✅ ACLs for connector configured (literal + prefixed patterns)"
+
+# ============================================================
+# ACLs for Kafka Connect ES (Internal Topics)
+# ============================================================
+echo ""
+echo "Setting up ACLs for: connector (Kafka Connect ES internal topics)"
+echo "Permissions: Full access to _kafka-connect-es-* topics and consumer group"
+
+# Allow ALL operations on Kafka Connect internal topics
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:connector" \
+  --operation All \
+  --topic '_kafka-connect-es-configs'
+
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:connector" \
+  --operation All \
+  --topic '_kafka-connect-es-offsets'
+
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:connector" \
+  --operation All \
+  --topic '_kafka-connect-es-status'
+
+# Allow consumer group operations for Kafka Connect
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:connector" \
+  --operation All \
+  --group 'kafka-connect-es-group'
+
+# Allow ALL consumer groups starting with 'connect-' (for connector consumer groups)
+kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
+  $COMMAND_CONFIG \
+  --add \
+  --allow-principal "User:connector" \
+  --operation All \
+  --group 'connect-' \
+  --resource-pattern-type prefixed
+
+echo "✅ ACLs for Kafka Connect ES internal topics and consumer groups configured"
 
 # ============================================================
 # List all ACLs

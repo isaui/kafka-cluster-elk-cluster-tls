@@ -101,16 +101,16 @@ kafka-configs --zookeeper $ZK_HOST \
 
 echo "✅ User 'debezium' credentials added to ZooKeeper"
 
-echo "Creating SCRAM user: logstash"
+echo "Creating SCRAM user: connector"
 
-# Add Logstash user for consuming from Kafka and sending to Elasticsearch
+# Add Connector user for Kafka Connect (consuming from Kafka and sending to Elasticsearch)
 kafka-configs --zookeeper $ZK_HOST \
   --zk-tls-config-file /tmp/zk-tls.properties \
   --alter \
-  --add-config "SCRAM-SHA-256=[password=${LOGSTASH_PASSWORD}]" \
+  --add-config "SCRAM-SHA-256=[password=${CONNECTOR_PASSWORD}]" \
   --entity-type users \
-  --entity-name "logstash"
+  --entity-name "connector"
 
-echo "✅ User 'logstash' credentials added to ZooKeeper"
+echo "✅ User 'connector' credentials added to ZooKeeper"
 
 echo "SCRAM bootstrap complete. Brokers can now start with SASL authentication."

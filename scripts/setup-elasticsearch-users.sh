@@ -32,32 +32,31 @@ else
     echo "[WARNING] HTTP $http_code - kibana_system password may already be set"
 fi
 
-# Create logstash_writer user with permissions to write to indexes
+# Create connector_writer user with permissions to write to indexes
 echo ""
-echo "Creating logstash_writer user..."
-response=$(curl -s -w "\n%{http_code}" -X POST "http://elasticsearch:9200/_security/user/${LOGSTASH_USER}" \
+echo "Creating connector_writer user..."
+response=$(curl -s -w "\n%{http_code}" -X POST "http://elasticsearch:9200/_security/user/${CONNECTOR_USER}" \
     -u "elastic:${ELASTIC_PASSWORD}" \
     -H "Content-Type: application/json" \
     -d "{
-        \"password\": \"${LOGSTASH_PASSWORD}\",
-        \"roles\": [\"logstash_writer\", \"logstash_system\"],
-        \"full_name\": \"Logstash Writer\",
-        \"email\": \"logstash@example.com\"
-    }")
+      \"password\": \"${CONNECTOR_PASSWORD}\",
+      \"roles\": [\"superuser\"]
+    }"
+)
 
 http_code=$(echo "$response" | tail -n 1)
 if [ "$http_code" -eq 200 ] || [ "$http_code" -eq 201 ]; then
-    echo "[SUCCESS] ${LOGSTASH_USER} user created!"
+    echo "[SUCCESS] ${CONNECTOR_USER} user created!"
 else
-    echo "[WARNING] HTTP $http_code - ${LOGSTASH_USER} user may already exist"
+    echo "[WARNING] HTTP $http_code - ${CONNECTOR_USER} user may already exist"
 fi
 
 echo ""
-echo "======================================================"
-echo "Elasticsearch User Setup Complete!"
-echo "======================================================"
+echo "=========================================="
+echo "Elasticsearch Users Setup Complete!"
+echo "=========================================="
 echo ""
 echo "Users configured:"
 echo "  - kibana_system (for Kibana)"
-echo "  - ${LOGSTASH_USER} (for Logstash)"
+echo "  - ${CONNECTOR_USER} (for Kafka Connect)"
 echo ""

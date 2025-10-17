@@ -1,5 +1,8 @@
 # Kafka Python client for testing
 kafka-python==2.0.2
 
+# PostgreSQL client for database testing
+psycopg2-binary==2.9.9
+
 # Environment variable management
 python-dotenv==1.0.0

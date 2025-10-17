@@ -19,6 +19,7 @@ KAFKA_TOPIC = os.getenv('KAFKA_TOPIC', 'app-logs')
 KAFKA_USER = os.getenv('KAFKA_USER', 'ceo')
 KAFKA_PASSWORD = os.getenv('KAFKA_PASSWORD', 'ceo-supreme-access')
 KAFKA_SSL_PASSWORD = os.getenv('KAFKA_SSL_PASSWORD', 'kafka-secret')
+KAFKA_CA_CERT = os.getenv('KAFKA_CA_CERT', './secrets/ca/ca-cert.pem')  # Default: host path
 
 # Log templates
 LOG_TEMPLATES = [
@@ -72,7 +73,7 @@ def create_producer():
                 sasl_plain_username=KAFKA_USER,
                 sasl_plain_password=KAFKA_PASSWORD,
                 ssl_check_hostname=False,
-                ssl_cafile='/app/certs/ca-cert.pem',
+                ssl_cafile=KAFKA_CA_CERT,  # Path from env var
                 value_serializer=lambda v: json.dumps(v).encode('utf-8'),
                 key_serializer=lambda k: k.encode('utf-8') if k else None,
                 api_version_auto_timeout_ms=30000,
