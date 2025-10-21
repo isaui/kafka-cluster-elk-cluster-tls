@@ -2,6 +2,9 @@
 """
 Kafka SASL_SSL Producer/Consumer Test
 Tests secure authentication and message production/consumption
+
+NOTE: Uses CLIENT_EXTERNAL listener (localhost:9094, 9194, 9294) for host machine access
+      Docker containers use CLIENT_DOCKER listener (kafka-broker-N:9093, 9193, 9293)
 """
 
 from kafka import KafkaProducer, KafkaConsumer
@@ -15,7 +18,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Configuration for SASL_SSL (only secure method supported)
-BOOTSTRAP_SERVERS = ['localhost:9093', 'localhost:9193', 'localhost:9293']
+# Use CLIENT_EXTERNAL listener ports for host machine access
+BOOTSTRAP_SERVERS = ['localhost:9094', 'localhost:9194', 'localhost:9294']
 
 PRODUCER_CONFIG = {
     'bootstrap_servers': BOOTSTRAP_SERVERS,
