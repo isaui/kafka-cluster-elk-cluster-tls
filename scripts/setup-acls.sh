@@ -5,7 +5,10 @@ echo "Waiting for Kafka brokers to be ready..."
 sleep 15
 
 echo "============================================================"
-echo "Setting up ACLs for Finance Team"
+echo "Setting up ACLs for Finance Team (KRaft Mode)"
+echo "============================================================"
+echo "Note: ACL commands work the same in KRaft mode"
+echo "      Metadata is now stored in Kafka itself, not ZooKeeper"
 echo "============================================================"
 
 BOOTSTRAP_SERVER="kafka-broker-1:29092"
