@@ -6,7 +6,12 @@ echo "KRaft Storage Formatter - Init Container"
 echo "Formatting all broker volumes with SCRAM credentials"
 echo "============================================================"
 
-CLUSTER_ID="${CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}"
+# CLUSTER_ID is now set via environment variable from .env file
+if [ -z "$CLUSTER_ID" ]; then
+  echo "ERROR: CLUSTER_ID environment variable is not set!"
+  echo "Please set CLUSTER_ID in your .env file"
+  exit 1
+fi
 
 echo "Cluster ID: $CLUSTER_ID"
 echo "Kafka User Password: ${KAFKA_INTERNODE_PASSWORD:0:5}***" # Show first 5 chars only

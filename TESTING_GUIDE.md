@@ -17,11 +17,11 @@ docker-compose up -d
 docker-compose logs -f
 
 # Or check individual services
-docker-compose logs kafka-init        # Should exit with code 0
-docker-compose logs kafka-broker-1    # Should show "Kafka Server started"
+docker-compose logs kafka-format-init  # Should exit with code 0
+docker-compose logs kafka-broker-1     # Should show "Kafka Server started"
 docker-compose logs kafka-broker-2
 docker-compose logs kafka-broker-3
-docker-compose logs kafka-acl-setup   # Should exit with code 0
+docker-compose logs kafka-acl-setup    # Should exit with code 0
 ```
 
 ---
@@ -30,9 +30,9 @@ docker-compose logs kafka-acl-setup   # Should exit with code 0
 
 ### 1. Verify KRaft Cluster Status
 ```powershell
-# Check quorum status
+# Check quorum status (using CLIENT_DOCKER listener)
 docker exec -it kafka-broker-1 bash -c "
-kafka-metadata quorum --bootstrap-server kafka-broker-1:29092 \
+kafka-metadata quorum --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/admin.properties describe --status
 "
 ```
@@ -61,7 +61,7 @@ docker-compose logs kafka-broker-3 | Select-String "Kafka Server started"
 ```powershell
 # List SCRAM users (as admin)
 docker exec -it kafka-broker-1 bash -c "
-kafka-configs --bootstrap-server kafka-broker-1:29092 \
+kafka-configs --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/admin.properties \
   --describe --entity-type users
 "
@@ -82,7 +82,7 @@ SCRAM credential configs for user-principal 'connector' are SCRAM-SHA-256=...
 ```powershell
 # List all ACLs
 docker exec -it kafka-broker-1 bash -c "
-kafka-acls --bootstrap-server kafka-broker-1:29092 \
+kafka-acls --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/admin.properties \
   --list
 "
@@ -96,7 +96,7 @@ kafka-acls --bootstrap-server kafka-broker-1:29092 \
 ```powershell
 # Try to connect WITHOUT credentials (should fail)
 docker exec -it kafka-broker-1 bash -c "
-kafka-topics --bootstrap-server kafka-broker-1:29092 --list
+kafka-topics --bootstrap-server kafka-broker-1:9093 --list
 "
 ```
 
@@ -116,7 +116,7 @@ ssl.truststore.location=/etc/kafka/secrets/kafka-broker-1.truststore.p12
 ssl.truststore.password=$env:KAFKA_SSL_PASSWORD
 EOF
 
-kafka-topics --bootstrap-server kafka-broker-1:29092 \
+kafka-topics --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/test-admin.properties \
   --list
 "
@@ -138,7 +138,7 @@ ssl.truststore.location=/etc/kafka/secrets/kafka-broker-1.truststore.p12
 ssl.truststore.password=$env:KAFKA_SSL_PASSWORD
 EOF
 
-kafka-topics --bootstrap-server kafka-broker-1:29092 \
+kafka-topics --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/manager.properties \
   --create --topic keuangan-test --partitions 3 --replication-factor 3
 "
@@ -149,7 +149,7 @@ kafka-topics --bootstrap-server kafka-broker-1:29092 \
 ```powershell
 # Should FAIL (not keuangan* topic)
 docker exec -it kafka-broker-1 bash -c "
-kafka-topics --bootstrap-server kafka-broker-1:29092 \
+kafka-topics --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/manager.properties \
   --create --topic other-topic --partitions 3 --replication-factor 3
 "
@@ -171,7 +171,7 @@ ssl.truststore.location=/etc/kafka/secrets/kafka-broker-1.truststore.p12
 ssl.truststore.password=$env:KAFKA_SSL_PASSWORD
 EOF
 
-kafka-console-consumer --bootstrap-server kafka-broker-1:29092 \
+kafka-console-consumer --bootstrap-server kafka-broker-1:9093 \
   --consumer.config /tmp/freshgrad.properties \
   --topic keuangan-test --from-beginning --max-messages 1
 "
@@ -182,7 +182,7 @@ kafka-console-consumer --bootstrap-server kafka-broker-1:29092 \
 ```powershell
 # Should FAIL (write)
 docker exec -it kafka-broker-1 bash -c "
-kafka-console-producer --bootstrap-server kafka-broker-1:29092 \
+kafka-console-producer --bootstrap-server kafka-broker-1:9093 \
   --producer.config /tmp/freshgrad.properties \
   --topic keuangan-test
 "
@@ -196,21 +196,22 @@ kafka-console-producer --bootstrap-server kafka-broker-1:29092 \
 
 ### Issue: Broker fails to start
 
-**Check 1: kafka-init logs**
+**Check 1: kafka-format-init logs**
 ```powershell
-docker-compose logs kafka-init
+docker-compose logs kafka-format-init
 ```
 
 Look for:
-- ✅ "✅ Broker X storage formatted with SCRAM credentials"
+- ✅ "✅ Broker X formatted successfully!"
+- ✅ "✅ ALL BROKERS FORMATTED WITH SCRAM CREDENTIALS!"
 - ❌ Any errors during format
 
-**Check 2: Bootstrap checkpoint exists**
+**Check 2: Cluster metadata exists**
 ```powershell
-docker exec -it kafka-broker-1 ls -la /var/lib/kafka/data/
+docker exec -it kafka-broker-1 ls -la /var/lib/kafka/data/__cluster_metadata-0/
 ```
 
-Should see: `bootstrap.checkpoint`
+Should see KRaft metadata log segments
 
 **Check 3: SSL certificates**
 ```powershell
@@ -232,7 +233,7 @@ Should contain ScramLoginModule with username "kafka"
 
 **Verify SCRAM users exist**
 ```powershell
-docker exec -it kafka-broker-1 kafka-configs --bootstrap-server kafka-broker-1:29092 \
+docker exec -it kafka-broker-1 kafka-configs --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/admin.properties --describe --entity-type users
 ```
 
@@ -240,14 +241,9 @@ docker exec -it kafka-broker-1 kafka-configs --bootstrap-server kafka-broker-1:2
 
 ### Issue: Controller authentication errors
 
-**This is EXPECTED if you see:**
-```
-Authentication failed during authentication due to invalid credentials with SASL mechanism SCRAM-SHA-256
-```
+**Note:** Controller uses **SASL_SSL with PLAIN + mTLS** (not SCRAM).
 
-**ONLY IF** it's from controller listener (port 19093).
-
-**✅ Solution Applied:** Controller uses SSL-only (not SASL_SSL) per KRaft limitation.
+This is the correct configuration due to KRaft limitations (SCRAM not supported for controller).
 
 **Verify controller config:**
 ```powershell
@@ -256,8 +252,15 @@ docker exec -it kafka-broker-1 env | Select-String "CONTROLLER"
 
 Should show:
 ```
-KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=INTERNAL:SASL_SSL,EXTERNAL:SASL_SSL,CONTROLLER:SSL
+KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CLIENT_DOCKER:SASL_SSL,CLIENT_EXTERNAL:SASL_SSL,BROKER:SASL_SSL,CONTROLLER:SASL_SSL
+KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL=PLAIN
+KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH=required
 ```
+
+**What this means:**
+- Controller uses PLAIN mechanism (not SCRAM)
+- mTLS is enabled (client certificate required)
+- This provides dual authentication (SASL + mTLS)
 
 ---
 
@@ -289,7 +292,9 @@ http://localhost:8080
 - [ ] SSL certificates valid
 - [ ] Authentication enforced (no anonymous access)
 - [ ] Authorization enforced (ACL strict mode)
-- [ ] Controller ports not exposed to host
+- [ ] Controller ports (19093, 19193, 19293) not exposed to host
+- [ ] BROKER ports (29092, 29192, 29292) not exposed to host
+- [ ] Only CLIENT_EXTERNAL ports (9094, 9194, 9294) exposed to host
 - [ ] Kafka UI accessible
 - [ ] No persistent errors in logs
 

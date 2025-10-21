@@ -8,21 +8,24 @@ Your Kafka cluster uses a **hybrid security approach** based on KRaft limitation
 
 ## 🔒 Security Matrix
 
-| Component | Listener | Port | Protocol | Authentication | Encryption | Exposed to Host |
-|-----------|----------|------|----------|----------------|------------|-----------------|
-| **Broker 1** | INTERNAL | 29092 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No |
-| **Broker 1** | EXTERNAL | 9093 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ✅ Yes |
-| **Broker 1** | CONTROLLER | 19093 | SSL | None | ✅ TLS | ❌ No |
-| **Broker 2** | INTERNAL | 29192 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No |
-| **Broker 2** | EXTERNAL | 9193 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ✅ Yes |
-| **Broker 2** | CONTROLLER | 19193 | SSL | None | ✅ TLS | ❌ No |
-| **Broker 3** | INTERNAL | 29292 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No |
-| **Broker 3** | EXTERNAL | 9293 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ✅ Yes |
-| **Broker 3** | CONTROLLER | 19293 | SSL | None | ✅ TLS | ❌ No |
+| Component | Listener | Port | Protocol | Authentication | Encryption | Client Cert | Exposed to Host |
+|-----------|----------|------|----------|----------------|------------|-------------|-----------------|
+| **Broker 1** | CLIENT_DOCKER | 9093 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No | ❌ No |
+| **Broker 1** | CLIENT_EXTERNAL | 9094 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No | ✅ Yes |
+| **Broker 1** | BROKER | 29092 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ✅ mTLS | ❌ No |
+| **Broker 1** | CONTROLLER | 19093 | SASL_SSL | PLAIN | ✅ TLS | ✅ mTLS | ❌ No |
+| **Broker 2** | CLIENT_DOCKER | 9193 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No | ❌ No |
+| **Broker 2** | CLIENT_EXTERNAL | 9194 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No | ✅ Yes |
+| **Broker 2** | BROKER | 29192 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ✅ mTLS | ❌ No |
+| **Broker 2** | CONTROLLER | 19193 | SASL_SSL | PLAIN | ✅ TLS | ✅ mTLS | ❌ No |
+| **Broker 3** | CLIENT_DOCKER | 9293 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No | ❌ No |
+| **Broker 3** | CLIENT_EXTERNAL | 9294 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ❌ No | ✅ Yes |
+| **Broker 3** | BROKER | 29292 | SASL_SSL | SCRAM-SHA-256 | ✅ TLS | ✅ mTLS | ❌ No |
+| **Broker 3** | CONTROLLER | 19293 | SASL_SSL | PLAIN | ✅ TLS | ✅ mTLS | ❌ No |
 
 ---
 
-## 🎯 Why SSL-Only for Controller?
+## 🎯 Controller Listener Security
 
 ### Known Limitation
 **SCRAM authentication is NOT supported for KRaft controller listeners.**
@@ -37,17 +40,37 @@ This is a **confirmed limitation** from the Confluent community:
 | Option | Controller Auth | Controller Encryption | Status |
 |--------|----------------|----------------------|--------|
 | **SCRAM-SHA-256** | ✅ Strong | ✅ SSL | ❌ **NOT SUPPORTED** |
-| **SASL PLAIN** | ⚠️ Weak (hardcoded password) | ✅ SSL | ✅ Supported |
-| **SSL-only** | ❌ None | ✅ SSL | ✅ **RECOMMENDED** |
+| **SASL PLAIN + mTLS** | ✅ Strong (combined) | ✅ SSL + mTLS | ✅ **CHOSEN** |
+| **SSL-only (no SASL)** | ❌ None | ✅ SSL | ⚠️ Less secure |
 
-### Why We Chose SSL-Only
+### Why We Chose SASL PLAIN + mTLS
 
-1. **Network Isolation**: Controller traffic is confined to `kafka-network` (Docker internal network)
-2. **No External Exposure**: Controller ports (19093, 19193, 19293) are **NOT exposed** to host machine
-3. **Encryption Active**: SSL/TLS provides encryption for controller communication
-4. **Simpler Configuration**: Less prone to misconfiguration errors
-5. **Industry Standard**: This is the recommended approach by Confluent community for KRaft deployments
-6. **Better Than PLAIN**: SSL-only is more secure than SASL PLAIN with hardcoded passwords
+**Layered Security Approach:**
+
+1. **SASL PLAIN for Identity** (KIP-631):
+   - Username/password authentication for controller quorum
+   - Credentials injected via environment variables (not hardcoded)
+   - Validates broker identity before allowing controller operations
+
+2. **mTLS for Certificate Verification** (KIP-684):
+   - `KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH: required`
+   - Mutual certificate authentication on top of SASL
+   - Prevents impersonation even if password is compromised
+
+3. **Network Isolation**:
+   - Controller traffic confined to `kafka-network` (Docker internal network)
+   - Controller ports (19093, 19193, 19293) are **NOT exposed** to host machine
+
+4. **Defense in Depth**:
+   - SASL PLAIN = Application-layer authentication
+   - mTLS = Transport-layer authentication
+   - Both must succeed for connection to be established
+
+**Security Benefits:**
+- ✅ Stronger than SSL-only (adds SASL layer)
+- ✅ Stronger than PLAIN-only (adds mTLS layer)
+- ✅ Compliant with zero-trust security principles
+- ✅ Supported since Kafka 2.8 (KAFKA-10700)
 
 ---
 
@@ -60,25 +83,32 @@ networks:
 ```
 
 ✅ Controller traffic **never leaves** Docker network
-✅ Only EXTERNAL listeners (9093, 9193, 9293) exposed to host
+✅ BROKER listener **never leaves** Docker network
+✅ Only CLIENT_EXTERNAL listeners (9094, 9194, 9294) exposed to host
 
 ### Layer 2: Encryption
 ```yaml
-CONTROLLER: SSL
-INTERNAL: SASL_SSL
-EXTERNAL: SASL_SSL
+CONTROLLER: SASL_SSL (mTLS required)
+BROKER: SASL_SSL (mTLS required)
+CLIENT_DOCKER: SASL_SSL (one-way TLS)
+CLIENT_EXTERNAL: SASL_SSL (one-way TLS)
 ```
 
 ✅ **All traffic encrypted** with TLS 1.2+
 ✅ No plaintext communication anywhere
+✅ mTLS for internal traffic (broker + controller)
+✅ One-way TLS for client traffic (simpler for clients)
 
 ### Layer 3: Authentication
 ```yaml
-INTERNAL: SCRAM-SHA-256
-EXTERNAL: SCRAM-SHA-256
+CONTROLLER: PLAIN + mTLS (dual authentication)
+BROKER: SCRAM-SHA-256 + mTLS (dual authentication)
+CLIENT_DOCKER: SCRAM-SHA-256
+CLIENT_EXTERNAL: SCRAM-SHA-256
 ```
 
-✅ All **client and inter-broker** traffic requires SCRAM authentication
+✅ **Dual authentication** for internal traffic (SASL + mTLS)
+✅ **SCRAM authentication** for client traffic
 ✅ Strong SHA-256 hashing algorithm
 
 ### Layer 4: Authorization
@@ -135,7 +165,7 @@ secrets/
 | **Encryption** | All listeners use SSL/TLS | **A+** |
 | **Client Authentication** | SCRAM-SHA-256 | **A+** |
 | **Inter-broker Authentication** | SCRAM-SHA-256 | **A+** |
-| **Controller Authentication** | None (SSL-only) | **B+** |
+| **Controller Authentication** | PLAIN + mTLS (dual auth) | **A** |
 | **Authorization** | ACL strict mode | **A+** |
 | **Network Isolation** | Docker bridge network | **A** |
 | **Port Exposure** | Only client ports | **A+** |
@@ -156,8 +186,8 @@ secrets/
 - ✅ Super users limited to `admin` and `kafka` only
 
 ### ⚠️ Limitations
-- ⚠️ Controller communication has no SASL authentication
-  - **Mitigation**: Network isolation + SSL encryption + ports not exposed
+- ⚠️ Controller uses PLAIN mechanism (SCRAM not supported in KRaft)
+  - **Mitigation**: mTLS + network isolation + credentials via env vars
 - ⚠️ Endpoint verification disabled for localhost
   - **Mitigation**: Only affects internal Docker network communication
 
@@ -182,5 +212,5 @@ secrets/
 
 **Configuration Date**: 2025-10-21  
 **Confluent Platform Version**: 8.1.0  
-**Security Model**: Hybrid (SASL_SSL for clients, SSL for controller)  
+**Security Model**: Multi-Layer (SCRAM+TLS for clients, PLAIN+mTLS for controller, SCRAM+mTLS for inter-broker)  
 **Status**: Production-Ready ✅
