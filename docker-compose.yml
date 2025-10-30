@@ -114,7 +114,11 @@ services:
       
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # Default Topic Configuration
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 1
       
       # Kafka Broker SSL Configuration (for SASL_SSL listeners)
       KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-1.keystore.p12
@@ -197,7 +201,11 @@ services:
       
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # Default Topic Configuration
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 1
       
       # Kafka Broker SSL Configuration (for SASL_SSL listeners)
       KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-2.keystore.p12
@@ -280,7 +288,11 @@ services:
       
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # Default Topic Configuration
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 1
       
       # Kafka Broker SSL Configuration (for SASL_SSL listeners)
       KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-3.keystore.p12
