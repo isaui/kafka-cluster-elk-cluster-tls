@@ -156,7 +156,7 @@ services:
       - .env
     ports:
       - "9194:9194"   # CLIENT_EXTERNAL (from host machine using localhost)
-      # CLIENT_DOCKER (9193) not exposed - only for Docker network
+      # CLIENT_DOCKER (9093) not exposed - only for Docker network
       # Controller port not exposed - only accessible within Docker network for security
     environment:
       # KRaft Configuration
@@ -167,10 +167,10 @@ services:
       CLUSTER_ID: '${CLUSTER_ID}'  # Shared cluster ID for all brokers
       
       # Listeners Configuration
-      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-2:9193)
+      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-2:9093)
       # CLIENT_EXTERNAL: For host machine (use localhost:9194 from Windows/Mac)
-      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9193,CLIENT_EXTERNAL://0.0.0.0:9194,BROKER://kafka-broker-2:29192,CONTROLLER://kafka-broker-2:19193'
-      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-2:9193,CLIENT_EXTERNAL://localhost:9194,BROKER://kafka-broker-2:29192
+      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9093,CLIENT_EXTERNAL://0.0.0.0:9194,BROKER://kafka-broker-2:29192,CONTROLLER://kafka-broker-2:19193'
+      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-2:9093,CLIENT_EXTERNAL://localhost:9194,BROKER://kafka-broker-2:29192
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CLIENT_DOCKER:SASL_SSL,CLIENT_EXTERNAL:SASL_SSL,BROKER:SASL_SSL,CONTROLLER:SASL_SSL'
       KAFKA_INTER_BROKER_LISTENER_NAME: 'BROKER'
       
@@ -243,7 +243,7 @@ services:
       - .env
     ports:
       - "9294:9294"   # CLIENT_EXTERNAL (from host machine using localhost)
-      # CLIENT_DOCKER (9293) not exposed - only for Docker network
+      # CLIENT_DOCKER (9093) not exposed - only for Docker network
       # Controller port not exposed - only accessible within Docker network for security
     environment:
       # KRaft Configuration
@@ -254,10 +254,10 @@ services:
       CLUSTER_ID: '${CLUSTER_ID}'  # Shared cluster ID for all brokers
       
       # Listeners Configuration
-      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-3:9293)
+      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-3:9093)
       # CLIENT_EXTERNAL: For host machine (use localhost:9294 from Windows/Mac)
-      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9293,CLIENT_EXTERNAL://0.0.0.0:9294,BROKER://kafka-broker-3:29292,CONTROLLER://kafka-broker-3:19293'
-      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-3:9293,CLIENT_EXTERNAL://localhost:9294,BROKER://kafka-broker-3:29292
+      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9093,CLIENT_EXTERNAL://0.0.0.0:9294,BROKER://kafka-broker-3:29292,CONTROLLER://kafka-broker-3:19293'
+      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-3:9093,CLIENT_EXTERNAL://localhost:9294,BROKER://kafka-broker-3:29292
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CLIENT_DOCKER:SASL_SSL,CLIENT_EXTERNAL:SASL_SSL,BROKER:SASL_SSL,CONTROLLER:SASL_SSL'
       KAFKA_INTER_BROKER_LISTENER_NAME: 'BROKER'
       
@@ -429,7 +429,7 @@ services:
     environment:
       # Use CLIENT listener (9093) - no client certificates required
       # BROKER listener (29092) requires mTLS with client certificates
-      BOOTSTRAP_SERVERS: kafka-broker-1:9093,kafka-broker-2:9193,kafka-broker-3:9293
+      BOOTSTRAP_SERVERS: kafka-broker-1:9093,kafka-broker-2:9093,kafka-broker-3:9093
       GROUP_ID: debezium-cluster
       CONFIG_STORAGE_TOPIC: debezium_connect_configs
       OFFSET_STORAGE_TOPIC: debezium_connect_offsets
@@ -497,36 +497,133 @@ services:
     restart: "no"
 
   # ============================================================
-  # Elasticsearch (Single Node - Basic Setup)
+  # Elasticsearch (3-Node Cluster)
   # ============================================================
-  elasticsearch:
+  elasticsearch-1:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
-    container_name: elasticsearch
+    container_name: elasticsearch-1
     environment:
-      - node.name=elasticsearch
+      - node.name=elasticsearch-1
       - cluster.name=${ELASTIC_CLUSTER_NAME}
-      - discovery.type=single-node
+      - discovery.seed_hosts=elasticsearch-2,elasticsearch-3
+      - cluster.initial_master_nodes=elasticsearch-1
       - bootstrap.memory_lock=true
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
       - xpack.security.enabled=true
       - xpack.security.http.ssl.enabled=false
       - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTIC_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.client_authentication=required
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elasticsearch-1.p12
+      - xpack.security.transport.ssl.truststore.path=/usr/share/elasticsearch/config/certs/elasticsearch-1-truststore.p12
+      - cluster.routing.allocation.disk.threshold_enabled=${ELASTIC_DISK_THRESHOLD_ENABLED:-true}
+    volumes:
+      - ./docker-vol/elasticsearch-1-data:/usr/share/elasticsearch/data
+      - ./docker-vol/elasticsearch-1-logs:/usr/share/elasticsearch/logs
+      - ./secrets/elasticsearch:/usr/share/elasticsearch/config/certs:ro
+      - ./scripts/elasticsearch-init-keystore.sh:/usr/local/bin/elasticsearch-init-keystore.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/elasticsearch-init-keystore.sh"]
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    networks:
+      - kafka-network
     ulimits:
       memlock:
         soft: -1
         hard: -1
-    ports:
-      - "9200:9200"
-      - "9300:9300"
-    volumes:
-      - elasticsearch-data:/usr/share/elasticsearch/data
-    networks:
-      - kafka-network
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"]
+      test: ["CMD-SHELL", "curl -u elastic:${ELASTIC_PASSWORD} -f http://localhost:9200/_cluster/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 60s
+
+  elasticsearch-2:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: elasticsearch-2
+    environment:
+      - node.name=elasticsearch-2
+      - cluster.name=${ELASTIC_CLUSTER_NAME}
+      - discovery.seed_hosts=elasticsearch-1,elasticsearch-3
+      - cluster.initial_master_nodes=elasticsearch-1
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTIC_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.client_authentication=required
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elasticsearch-2.p12
+      - xpack.security.transport.ssl.truststore.path=/usr/share/elasticsearch/config/certs/elasticsearch-2-truststore.p12
+      - cluster.routing.allocation.disk.threshold_enabled=${ELASTIC_DISK_THRESHOLD_ENABLED:-true}
+    volumes:
+      - ./docker-vol/elasticsearch-2-data:/usr/share/elasticsearch/data
+      - ./docker-vol/elasticsearch-2-logs:/usr/share/elasticsearch/logs
+      - ./secrets/elasticsearch:/usr/share/elasticsearch/config/certs:ro
+      - ./scripts/elasticsearch-init-keystore.sh:/usr/local/bin/elasticsearch-init-keystore.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/elasticsearch-init-keystore.sh"]
+    ports:
+      - "9201:9200"
+      - "9301:9300"
+    networks:
+      - kafka-network
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -u elastic:${ELASTIC_PASSWORD} -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  elasticsearch-3:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: elasticsearch-3
+    environment:
+      - node.name=elasticsearch-3
+      - cluster.name=${ELASTIC_CLUSTER_NAME}
+      - discovery.seed_hosts=elasticsearch-1,elasticsearch-2
+      - cluster.initial_master_nodes=elasticsearch-1
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTIC_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.client_authentication=required
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elasticsearch-3.p12
+      - xpack.security.transport.ssl.truststore.path=/usr/share/elasticsearch/config/certs/elasticsearch-3-truststore.p12
+      - cluster.routing.allocation.disk.threshold_enabled=${ELASTIC_DISK_THRESHOLD_ENABLED:-true}
+    volumes:
+      - ./docker-vol/elasticsearch-3-data:/usr/share/elasticsearch/data
+      - ./docker-vol/elasticsearch-3-logs:/usr/share/elasticsearch/logs
+      - ./secrets/elasticsearch:/usr/share/elasticsearch/config/certs:ro
+      - ./scripts/elasticsearch-init-keystore.sh:/usr/local/bin/elasticsearch-init-keystore.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/elasticsearch-init-keystore.sh"]
+    ports:
+      - "9202:9200"
+      - "9302:9300"
+    networks:
+      - kafka-network
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -u elastic:${ELASTIC_PASSWORD} -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
 
   # ============================================================
   # Logstash (Kafka Consumer -> Elasticsearch Producer)
@@ -583,7 +680,7 @@ services:
       # Connect Configuration
       # Use CLIENT listener (9093) - no client certificates required
       # BROKER listener (29092) requires mTLS with client certificates
-      CONNECT_BOOTSTRAP_SERVERS: kafka-broker-1:9093,kafka-broker-2:9193,kafka-broker-3:9293
+      CONNECT_BOOTSTRAP_SERVERS: kafka-broker-1:9093,kafka-broker-2:9093,kafka-broker-3:9093
       CONNECT_REST_PORT: 8083
       CONNECT_REST_ADVERTISED_HOST_NAME: kafka-connect-es
       CONNECT_GROUP_ID: kafka-connect-es-group
@@ -689,7 +786,7 @@ services:
       - ./scripts/connector-watchdog.sh:/watchdog.sh:ro
     environment:
       CONNECT_URL: "http://kafka-connect-es:8083"
-      ES_URL: "http://elasticsearch:9200"
+      ES_URL: "http://elasticsearch-1:9200,http://elasticsearch-2:9200,http://elasticsearch-3:9200"
       ES_USERNAME: "elastic"
       ES_PASSWORD: "${ELASTIC_PASSWORD}"
       CONNECTOR_NAME: "elasticsearch-sink-connector"
@@ -704,7 +801,7 @@ services:
     image: curlimages/curl:latest
     container_name: elasticsearch-init
     depends_on:
-      elasticsearch:
+      elasticsearch-1:
         condition: service_healthy
     env_file:
       - .env
@@ -728,9 +825,9 @@ services:
     ports:
       - "5601:5601"
     environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_HOSTS=http://elasticsearch-1:9200
       - ELASTICSEARCH_USERNAME=kibana_system
-      - ELASTICSEARCH_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD}
       - XPACK_SECURITY_ENABLED=true
     networks:
       - kafka-network
@@ -764,7 +861,7 @@ services:
     environment:
       # Use CLIENT listener (9093) - no client certificates required
       # BROKER listener (29092) requires mTLS with client certificates
-      - KAFKA_BROKERS=kafka-broker-1:9093,kafka-broker-2:9193,kafka-broker-3:9293
+      - KAFKA_BROKERS=kafka-broker-1:9093,kafka-broker-2:9093,kafka-broker-3:9093
       - KAFKA_TOPIC=app-logs
       - KAFKA_USER=ceo
       - KAFKA_PASSWORD=${CEO_PASSWORD}
