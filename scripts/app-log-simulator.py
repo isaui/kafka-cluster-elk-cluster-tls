@@ -65,7 +65,7 @@ def create_producer():
     
     for attempt in range(1, max_retries + 1):
         try:
-            print(f"[INFO] Attempting to connect to Kafka... (Attempt {attempt}/{max_retries})")
+            print(f"🔧 [KAFKA] Attempting to connect to Kafka... (Attempt {attempt}/{max_retries})")
             producer = KafkaProducer(
                 bootstrap_servers=KAFKA_BROKERS,
                 security_protocol='SASL_SSL',
@@ -80,15 +80,15 @@ def create_producer():
                 request_timeout_ms=30000,
                 connections_max_idle_ms=60000
             )
-            print(f"[SUCCESS] Connected to Kafka: {KAFKA_BROKERS}")
+            print(f"✅ [KAFKA] Connected to Kafka: {KAFKA_BROKERS}")
             return producer
         except Exception as e:
-            print(f"[ERROR] Failed to create Kafka producer: {e}")
+            print(f"❌ [KAFKA ERROR] Failed to create Kafka producer: {e}")
             if attempt < max_retries:
-                print(f"[INFO] Retrying in {retry_delay} seconds...")
+                print(f"🔧 [KAFKA] Retrying in {retry_delay} seconds...")
                 time.sleep(retry_delay)
             else:
-                print(f"[FATAL] Max retries reached. Exiting.")
+                print(f"💀 [KAFKA FATAL] Max retries reached. Exiting.")
                 sys.exit(1)
 
 def generate_log_message():
@@ -122,13 +122,14 @@ def generate_log_message():
 
 def send_logs(producer, interval=2, count=None):
     """Send logs to Kafka topic"""
-    print(f"[INFO] Starting log simulator...")
-    print(f"[INFO] Topic: {KAFKA_TOPIC}")
-    print(f"[INFO] Interval: {interval}s")
-    print(f"[INFO] Press Ctrl+C to stop")
+    print(f"🔧 [KAFKA] Starting log simulator...")
+    print(f"🔧 [KAFKA] Topic: {KAFKA_TOPIC}")
+    print(f"🔧 [KAFKA] Interval: {interval}s")
+    print(f"🔧 [KAFKA] Press Ctrl+C to stop")
     print("-" * 60)
     
     sent_count = 0
+    sequence_number = 0  # Independent counter to detect data loss
     
     try:
         while True:
@@ -136,6 +137,11 @@ def send_logs(producer, interval=2, count=None):
                 break
             
             log_message = generate_log_message()
+            
+            # Assign next sequence number
+            sequence_number += 1
+            log_message['sequence'] = sequence_number
+            log_message['producer_id'] = 'app-log-simulator'
             
             # Send to Kafka
             future = producer.send(
@@ -148,20 +154,25 @@ def send_logs(producer, interval=2, count=None):
                 record_metadata = future.get(timeout=10)
                 sent_count += 1
                 
-                print(f"[{sent_count}] [{log_message['level']}] {log_message['service']}: {log_message['message']}")
-                print(f"     → Partition: {record_metadata.partition}, Offset: {record_metadata.offset}")
+                # Simulated app log (fake log yang dikirim ke Kafka)
+                level_emoji = {'INFO': 'ℹ️', 'WARN': '⚠️', 'ERROR': '🔴'}
+                emoji = level_emoji.get(log_message['level'], '📝')
+                print(f"📤 [{sent_count}] {emoji} APP-LOG [{log_message['level']}] {log_message['service']}: {log_message['message']}")
+                print(f"     ✓ Sent to Kafka → Seq: {log_message['sequence']}, Partition: {record_metadata.partition}, Offset: {record_metadata.offset}")
                 
             except KafkaError as e:
-                print(f"[ERROR] Failed to send message: {e}")
+                # Rollback sequence if send failed (so gap = data loss, not send failure)
+                sequence_number -= 1
+                print(f"❌ [KAFKA ERROR] Failed to send message to Kafka: {e}")
             
             time.sleep(interval)
             
     except KeyboardInterrupt:
-        print("\n[INFO] Stopping log simulator...")
+        print("\n🛑 [KAFKA] Stopping log simulator...")
     finally:
         producer.flush()
         producer.close()
-        print(f"[INFO] Total logs sent: {sent_count}")
+        print(f"📊 [KAFKA] Total logs sent: {sent_count}")
 
 def main():
     """Main function"""

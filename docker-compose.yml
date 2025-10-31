@@ -1,81 +1,124 @@
 version: '3.8'
 
 services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.5.2
-    container_name: zookeeper
+  # ============================================================
+  # ZooKeeper (DEPRECATED - Commented out for KRaft mode)
+  # ============================================================
+  # zookeeper:
+  #   image: confluentinc/cp-zookeeper:8.1.0
+  #   container_name: zookeeper
+  #   env_file:
+  #     - .env
+  #   environment:
+  #     # ZOOKEEPER_CLIENT_PORT: 2181  # Plaintext disabled for security
+  #     ZOOKEEPER_SECURE_CLIENT_PORT: 2281
+  #     ZOOKEEPER_TICK_TIME: 2000
+  #     KAFKA_OPTS: -Djava.security.auth.login.config=/tmp/zookeeper_jaas.conf -Dzookeeper.skipACL=yes
+  #     ZOOKEEPER_AUTH_PROVIDER_1: org.apache.zookeeper.server.auth.SASLAuthenticationProvider
+  #     ZOOKEEPER_AUTH_PROVIDER_2: org.apache.zookeeper.server.auth.X509AuthenticationProvider
+  #     # SSL Configuration
+  #     ZOOKEEPER_SSL_KEYSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.keystore.p12
+  #     ZOOKEEPER_SSL_KEYSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+  #     ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.truststore.p12
+  #     ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
+  #     ZOOKEEPER_SSL_CLIENT_AUTH: need
+  #     ZOOKEEPER_SERVER_CNXN_FACTORY: org.apache.zookeeper.server.NettyServerCnxnFactory
+  #     ZOOKEEPER_SSL_HOSTNAME_VERIFICATION: false
+  #   ports:
+  #     - "2281:2281"  # Only expose secure SSL port, plaintext 2181 disabled
+  #   volumes:
+  #     - ./config/zookeeper_jaas.conf:/etc/kafka/zookeeper_jaas_template.conf:ro
+  #     - ./secrets/zookeeper:/etc/zookeeper/secrets:ro
+  #   command: >
+  #     bash -c "
+  #     sed 's/__KAFKA_INTERNODE_PASSWORD__/'\"$$KAFKA_INTERNODE_PASSWORD\"'/g' /etc/kafka/zookeeper_jaas_template.conf > /tmp/zookeeper_jaas.conf &&
+  #     /etc/confluent/docker/run
+  #     "
+  #   networks:
+  #     - kafka-network
+
+  # ============================================================
+  # KRaft Storage Init - Format all brokers with SCRAM
+  # ============================================================
+  kafka-format-init:
+    image: confluentinc/cp-kafka:8.1.0
+    container_name: kafka-format-init
     env_file:
       - .env
-    environment:
-      # ZOOKEEPER_CLIENT_PORT: 2181  # Plaintext disabled for security
-      ZOOKEEPER_SECURE_CLIENT_PORT: 2281
-      ZOOKEEPER_TICK_TIME: 2000
-      KAFKA_OPTS: -Djava.security.auth.login.config=/tmp/zookeeper_jaas.conf -Dzookeeper.skipACL=yes
-      ZOOKEEPER_AUTH_PROVIDER_1: org.apache.zookeeper.server.auth.SASLAuthenticationProvider
-      ZOOKEEPER_AUTH_PROVIDER_2: org.apache.zookeeper.server.auth.X509AuthenticationProvider
-      # SSL Configuration
-      ZOOKEEPER_SSL_KEYSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.keystore.p12
-      ZOOKEEPER_SSL_KEYSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.truststore.p12
-      ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      ZOOKEEPER_SSL_CLIENT_AUTH: need
-      ZOOKEEPER_SERVER_CNXN_FACTORY: org.apache.zookeeper.server.NettyServerCnxnFactory
-      ZOOKEEPER_SSL_HOSTNAME_VERIFICATION: false
-    ports:
-      - "2281:2281"  # Only expose secure SSL port, plaintext 2181 disabled
     volumes:
-      - ./config/zookeeper_jaas.conf:/etc/kafka/zookeeper_jaas_template.conf:ro
-      - ./secrets/zookeeper:/etc/zookeeper/secrets:ro
-    command: >
-      bash -c "
-      sed 's/__KAFKA_INTERNODE_PASSWORD__/'\"$$KAFKA_INTERNODE_PASSWORD\"'/g' /etc/kafka/zookeeper_jaas_template.conf > /tmp/zookeeper_jaas.conf &&
-      /etc/confluent/docker/run
-      "
+      - ./docker-vol/broker-1-data:/var/lib/kafka/broker-1-data
+      - ./docker-vol/broker-2-data:/var/lib/kafka/broker-2-data
+      - ./docker-vol/broker-3-data:/var/lib/kafka/broker-3-data
+      - ./scripts/format-all-brokers.sh:/tmp/format-all-brokers.sh:ro
+    environment:
+      CLUSTER_ID: '${CLUSTER_ID}'
+    command: bash /tmp/format-all-brokers.sh
     networks:
       - kafka-network
 
+  # ============================================================
+  # Kafka Brokers (KRaft Mode)
+  # ============================================================
   kafka-broker-1:
-    image: confluentinc/cp-kafka:7.5.2
+    image: confluentinc/cp-kafka:8.1.0
     container_name: kafka-broker-1
     depends_on:
-      zookeeper:
-        condition: service_started
-      kafka-init:
+      kafka-format-init:
         condition: service_completed_successfully
     env_file:
       - .env
     ports:
-      - "9093:9093"   # SSL for external clients
+      - "9094:9094"   # CLIENT_EXTERNAL (from host machine using localhost)
+      # CLIENT_DOCKER (9093) not exposed - only for Docker network
+      # Controller port not exposed - only accessible within Docker network for security
     environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2281
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-broker-1:29092,EXTERNAL://localhost:9093
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:SASL_SSL,EXTERNAL:SASL_SSL
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # KRaft Configuration
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka-broker-1:19093,2@kafka-broker-2:19193,3@kafka-broker-3:19293'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      CLUSTER_ID: '${CLUSTER_ID}'  # Shared cluster ID for all brokers
+      
+      # Listeners Configuration
+      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-1:9093)
+      # CLIENT_EXTERNAL: For host machine (use localhost:9094 from Windows/Mac)
+      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9093,CLIENT_EXTERNAL://0.0.0.0:9094,BROKER://kafka-broker-1:29092,CONTROLLER://kafka-broker-1:19093'
+      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-1:9093,CLIENT_EXTERNAL://localhost:9094,BROKER://kafka-broker-1:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CLIENT_DOCKER:SASL_SSL,CLIENT_EXTERNAL:SASL_SSL,BROKER:SASL_SSL,CONTROLLER:SASL_SSL'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'BROKER'
       
       # SASL Configuration
-      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256
+      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256,PLAIN
       KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: SCRAM-SHA-256
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
       KAFKA_OPTS: -Djava.security.auth.login.config=/tmp/kafka_server_jaas.conf
       
-      # ZooKeeper SSL Configuration (Confluent env var format)
-      KAFKA_ZOOKEEPER_SSL_CLIENT_ENABLE: 'true'
-      KAFKA_ZOOKEEPER_CLIENT_CNXN_SOCKET: org.apache.zookeeper.ClientCnxnSocketNetty
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-1.keystore.p12
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_TYPE: PKCS12
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.truststore.p12
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_TYPE: PKCS12
+      # CONTROLLER: SASL_SSL with PLAIN + mTLS (KAFKA-10700, supported since Kafka 2.8)
+      KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="kafka" password="$${KAFKA_INTERNODE_PASSWORD}" user_kafka="$${KAFKA_INTERNODE_PASSWORD}";'
+      KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH: required
+      
+      # BROKER: SASL_SSL with SCRAM + mTLS (KIP-684: SASL for identity, mTLS for extra security)
+      KAFKA_LISTENER_NAME_BROKER_SCRAM_SHA_256_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka" password="$${KAFKA_INTERNODE_PASSWORD}";'
+      KAFKA_LISTENER_NAME_BROKER_SSL_CLIENT_AUTH: required
+      
+      # CLIENT_DOCKER: One-way TLS + SASL (no client certificate required)
+      KAFKA_LISTENER_NAME_CLIENT_DOCKER_SSL_CLIENT_AUTH: none
+      
+      # CLIENT_EXTERNAL: One-way TLS + SASL (no client certificate required)
+      KAFKA_LISTENER_NAME_CLIENT_EXTERNAL_SSL_CLIENT_AUTH: none
       
       # ACL/Authorization Configuration
-      KAFKA_AUTHORIZER_CLASS_NAME: kafka.security.authorizer.AclAuthorizer
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
       KAFKA_SUPER_USERS: User:admin;User:kafka
       KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: false
       
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # Default Topic Configuration
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 1
       
       # Kafka Broker SSL Configuration (for SASL_SSL listeners)
       KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-1.keystore.p12
@@ -86,9 +129,14 @@ services:
       KAFKA_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
       KAFKA_SSL_TRUSTSTORE_TYPE: PKCS12
       KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # SSL Configuration (all listeners use SASL for authentication, not client certs)
+      
+      # Log directories
+      KAFKA_LOG_DIRS: '/var/lib/kafka/data'
     volumes:
+      - ./docker-vol/broker-1-data:/var/lib/kafka/data
       - ./secrets/brokers:/etc/kafka/secrets
-      - ./secrets/zookeeper:/etc/zookeeper/secrets:ro
       - ./config/kafka_server_jaas.conf:/etc/kafka/kafka_server_jaas_template.conf:ro
     command: >
       bash -c "
@@ -99,47 +147,65 @@ services:
       - kafka-network
 
   kafka-broker-2:
-    image: confluentinc/cp-kafka:7.5.2
+    image: confluentinc/cp-kafka:8.1.0
     container_name: kafka-broker-2
     depends_on:
-      zookeeper:
-        condition: service_started
-      kafka-init:
+      kafka-format-init:
         condition: service_completed_successfully
     env_file:
       - .env
     ports:
-      - "9193:9193"   # SSL for external clients
+      - "9194:9194"   # CLIENT_EXTERNAL (from host machine using localhost)
+      # CLIENT_DOCKER (9093) not exposed - only for Docker network
+      # Controller port not exposed - only accessible within Docker network for security
     environment:
-      KAFKA_BROKER_ID: 2
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2281
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-broker-2:29192,EXTERNAL://localhost:9193
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:SASL_SSL,EXTERNAL:SASL_SSL
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # KRaft Configuration
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka-broker-1:19093,2@kafka-broker-2:19193,3@kafka-broker-3:19293'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      CLUSTER_ID: '${CLUSTER_ID}'  # Shared cluster ID for all brokers
+      
+      # Listeners Configuration
+      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-2:9093)
+      # CLIENT_EXTERNAL: For host machine (use localhost:9194 from Windows/Mac)
+      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9093,CLIENT_EXTERNAL://0.0.0.0:9194,BROKER://kafka-broker-2:29192,CONTROLLER://kafka-broker-2:19193'
+      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-2:9093,CLIENT_EXTERNAL://localhost:9194,BROKER://kafka-broker-2:29192
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CLIENT_DOCKER:SASL_SSL,CLIENT_EXTERNAL:SASL_SSL,BROKER:SASL_SSL,CONTROLLER:SASL_SSL'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'BROKER'
       
       # SASL Configuration
-      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256
+      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256,PLAIN
       KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: SCRAM-SHA-256
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
       KAFKA_OPTS: -Djava.security.auth.login.config=/tmp/kafka_server_jaas.conf
       
-      # ZooKeeper SSL Configuration (Confluent env var format)
-      KAFKA_ZOOKEEPER_SSL_CLIENT_ENABLE: 'true'
-      KAFKA_ZOOKEEPER_CLIENT_CNXN_SOCKET: org.apache.zookeeper.ClientCnxnSocketNetty
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-2.keystore.p12
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_TYPE: PKCS12
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.truststore.p12
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_TYPE: PKCS12
+      # CONTROLLER: SASL_SSL with PLAIN + mTLS (KAFKA-10700, supported since Kafka 2.8)
+      KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="kafka" password="$${KAFKA_INTERNODE_PASSWORD}" user_kafka="$${KAFKA_INTERNODE_PASSWORD}";'
+      KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH: required
+      
+      # # BROKER: SASL_SSL with SCRAM + mTLS (KIP-684: SASL for identity, mTLS for extra security)
+      # KAFKA_LISTENER_NAME_BROKER_SCRAM_SHA_256_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka" password="$${KAFKA_INTERNODE_PASSWORD}";'
+      KAFKA_LISTENER_NAME_BROKER_SSL_CLIENT_AUTH: required
+      
+      # CLIENT_DOCKER: One-way TLS + SASL (no client certificate required)
+      KAFKA_LISTENER_NAME_CLIENT_DOCKER_SSL_CLIENT_AUTH: none
+      
+      # CLIENT_EXTERNAL: One-way TLS + SASL (no client certificate required)
+      KAFKA_LISTENER_NAME_CLIENT_EXTERNAL_SSL_CLIENT_AUTH: none
       
       # ACL/Authorization Configuration
-      KAFKA_AUTHORIZER_CLASS_NAME: kafka.security.authorizer.AclAuthorizer
-      KAFKA_SUPER_USERS: User:admin;User:kafka  # Only admin and kafka bypass ACLs (CEO is NOT a superuser)
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:admin;User:kafka
       KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: false
       
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # Default Topic Configuration
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 1
       
       # Kafka Broker SSL Configuration (for SASL_SSL listeners)
       KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-2.keystore.p12
@@ -150,9 +216,14 @@ services:
       KAFKA_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
       KAFKA_SSL_TRUSTSTORE_TYPE: PKCS12
       KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # SSL Configuration (all listeners use SASL for authentication, not client certs)
+      
+      # Log directories
+      KAFKA_LOG_DIRS: '/var/lib/kafka/data'
     volumes:
+      - ./docker-vol/broker-2-data:/var/lib/kafka/data
       - ./secrets/brokers:/etc/kafka/secrets
-      - ./secrets/zookeeper:/etc/zookeeper/secrets:ro
       - ./config/kafka_server_jaas.conf:/etc/kafka/kafka_server_jaas_template.conf:ro
     command: >
       bash -c "
@@ -163,47 +234,65 @@ services:
       - kafka-network
 
   kafka-broker-3:
-    image: confluentinc/cp-kafka:7.5.2
+    image: confluentinc/cp-kafka:8.1.0
     container_name: kafka-broker-3
     depends_on:
-      zookeeper:
-        condition: service_started
-      kafka-init:
+      kafka-format-init:
         condition: service_completed_successfully
     env_file:
       - .env
     ports:
-      - "9293:9293"   # SSL for external clients
+      - "9294:9294"   # CLIENT_EXTERNAL (from host machine using localhost)
+      # CLIENT_DOCKER (9093) not exposed - only for Docker network
+      # Controller port not exposed - only accessible within Docker network for security
     environment:
-      KAFKA_BROKER_ID: 3
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2281
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-broker-3:29292,EXTERNAL://localhost:9293
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:SASL_SSL,EXTERNAL:SASL_SSL
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # KRaft Configuration
+      KAFKA_NODE_ID: 3
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka-broker-1:19093,2@kafka-broker-2:19193,3@kafka-broker-3:19293'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      CLUSTER_ID: '${CLUSTER_ID}'  # Shared cluster ID for all brokers
+      
+      # Listeners Configuration
+      # CLIENT_DOCKER: For Docker network (containers use kafka-broker-3:9093)
+      # CLIENT_EXTERNAL: For host machine (use localhost:9294 from Windows/Mac)
+      KAFKA_LISTENERS: 'CLIENT_DOCKER://0.0.0.0:9093,CLIENT_EXTERNAL://0.0.0.0:9294,BROKER://kafka-broker-3:29292,CONTROLLER://kafka-broker-3:19293'
+      KAFKA_ADVERTISED_LISTENERS: CLIENT_DOCKER://kafka-broker-3:9093,CLIENT_EXTERNAL://localhost:9294,BROKER://kafka-broker-3:29292
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CLIENT_DOCKER:SASL_SSL,CLIENT_EXTERNAL:SASL_SSL,BROKER:SASL_SSL,CONTROLLER:SASL_SSL'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'BROKER'
       
       # SASL Configuration
-      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256
+      KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256,PLAIN
       KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: SCRAM-SHA-256
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: PLAIN
       KAFKA_OPTS: -Djava.security.auth.login.config=/tmp/kafka_server_jaas.conf
       
-      # ZooKeeper SSL Configuration (Confluent env var format)
-      KAFKA_ZOOKEEPER_SSL_CLIENT_ENABLE: 'true'
-      KAFKA_ZOOKEEPER_CLIENT_CNXN_SOCKET: org.apache.zookeeper.ClientCnxnSocketNetty
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-3.keystore.p12
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      KAFKA_ZOOKEEPER_SSL_KEYSTORE_TYPE: PKCS12
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: /etc/zookeeper/secrets/zookeeper.truststore.p12
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
-      KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_TYPE: PKCS12
+      # CONTROLLER: SASL_SSL with PLAIN + mTLS (KAFKA-10700, supported since Kafka 2.8)
+      KAFKA_LISTENER_NAME_CONTROLLER_PLAIN_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.plain.PlainLoginModule required username="kafka" password="$${KAFKA_INTERNODE_PASSWORD}" user_kafka="$${KAFKA_INTERNODE_PASSWORD}";'
+      KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH: required
+      
+      # BROKER: SASL_SSL with SCRAM + mTLS (KIP-684: SASL for identity, mTLS for extra security)
+      KAFKA_LISTENER_NAME_BROKER_SCRAM_SHA_256_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka" password="$${KAFKA_INTERNODE_PASSWORD}";'
+      KAFKA_LISTENER_NAME_BROKER_SSL_CLIENT_AUTH: required
+      
+      # CLIENT_DOCKER: One-way TLS + SASL (no client certificate required)
+      KAFKA_LISTENER_NAME_CLIENT_DOCKER_SSL_CLIENT_AUTH: none
+      
+      # CLIENT_EXTERNAL: One-way TLS + SASL (no client certificate required)
+      KAFKA_LISTENER_NAME_CLIENT_EXTERNAL_SSL_CLIENT_AUTH: none
       
       # ACL/Authorization Configuration
-      KAFKA_AUTHORIZER_CLASS_NAME: kafka.security.authorizer.AclAuthorizer
-      KAFKA_SUPER_USERS: User:admin;User:kafka  # Only admin and kafka bypass ACLs (CEO is NOT a superuser)
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:admin;User:kafka
       KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: false
       
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      
+      # Default Topic Configuration
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 1
       
       # Kafka Broker SSL Configuration (for SASL_SSL listeners)
       KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka-broker-3.keystore.p12
@@ -214,9 +303,14 @@ services:
       KAFKA_SSL_TRUSTSTORE_PASSWORD: ${KAFKA_SSL_PASSWORD}
       KAFKA_SSL_TRUSTSTORE_TYPE: PKCS12
       KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      
+      # SSL Configuration (all listeners use SASL for authentication, not client certs)
+      
+      # Log directories
+      KAFKA_LOG_DIRS: '/var/lib/kafka/data'
     volumes:
+      - ./docker-vol/broker-3-data:/var/lib/kafka/data
       - ./secrets/brokers:/etc/kafka/secrets
-      - ./secrets/zookeeper:/etc/zookeeper/secrets:ro
       - ./config/kafka_server_jaas.conf:/etc/kafka/kafka_server_jaas_template.conf:ro
     command: >
       bash -c "
@@ -226,25 +320,8 @@ services:
     networks:
       - kafka-network
 
-  kafka-init:
-    image: confluentinc/cp-kafka:7.5.2
-    container_name: kafka-init
-    depends_on:
-      zookeeper:
-        condition: service_started
-    env_file:
-      - .env
-    volumes:
-      - ./scripts/bootstrap-scram-users.sh:/bootstrap-scram-users.sh:ro
-      - ./secrets/zookeeper:/etc/zookeeper/secrets:ro
-      - ./secrets/brokers:/etc/kafka/secrets:ro
-    command: bash /bootstrap-scram-users.sh
-    networks:
-      - kafka-network
-    restart: "no"
-
   kafka-acl-setup:
-    image: confluentinc/cp-kafka:7.5.2
+    image: confluentinc/cp-kafka:8.1.0
     container_name: kafka-acl-setup
     depends_on:
       kafka-broker-1:
@@ -274,7 +351,7 @@ services:
       kafka-broker-3:
         condition: service_started
     ports:
-      - "8080:8080"
+      - "8085:8080"
     env_file:
       - .env
     environment:
@@ -283,10 +360,11 @@ services:
       SPRING_SECURITY_USER_NAME: ${KAFKA_UI_USERNAME}
       SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_PASSWORD}
       
-      # Kafka Cluster Connection
-      KAFKA_CLUSTERS_0_NAME: local-sasl-ssl
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-broker-1:29092
-      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2281  # Use SSL port
+      # Kafka Cluster Connection (KRaft Mode - No ZooKeeper needed)
+      KAFKA_CLUSTERS_0_NAME: local-sasl-ssl-kraft
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-broker-1:9093
+      # Note: Using CLIENT listener (9093) - no client certificate required
+      # BROKER listener (29092) uses mTLS and requires client certificates
       KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SASL_SSL
       KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM: SCRAM-SHA-256
       KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required username="admin" password="${KAFKA_ADMIN_PASS}";
@@ -349,7 +427,9 @@ services:
     ports:
       - "8083:8083"
     environment:
-      BOOTSTRAP_SERVERS: kafka-broker-1:29092,kafka-broker-2:29192,kafka-broker-3:29292
+      # Use CLIENT listener (9093) - no client certificates required
+      # BROKER listener (29092) requires mTLS with client certificates
+      BOOTSTRAP_SERVERS: kafka-broker-1:9093,kafka-broker-2:9093,kafka-broker-3:9093
       GROUP_ID: debezium-cluster
       CONFIG_STORAGE_TOPIC: debezium_connect_configs
       OFFSET_STORAGE_TOPIC: debezium_connect_offsets
@@ -417,36 +497,133 @@ services:
     restart: "no"
 
   # ============================================================
-  # Elasticsearch (Single Node - Basic Setup)
+  # Elasticsearch (3-Node Cluster)
   # ============================================================
-  elasticsearch:
+  elasticsearch-1:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
-    container_name: elasticsearch
+    container_name: elasticsearch-1
     environment:
-      - node.name=elasticsearch
+      - node.name=elasticsearch-1
       - cluster.name=${ELASTIC_CLUSTER_NAME}
-      - discovery.type=single-node
+      - discovery.seed_hosts=elasticsearch-2,elasticsearch-3
+      - cluster.initial_master_nodes=elasticsearch-1
       - bootstrap.memory_lock=true
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
       - xpack.security.enabled=true
       - xpack.security.http.ssl.enabled=false
       - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTIC_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.client_authentication=required
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elasticsearch-1.p12
+      - xpack.security.transport.ssl.truststore.path=/usr/share/elasticsearch/config/certs/elasticsearch-1-truststore.p12
+      - cluster.routing.allocation.disk.threshold_enabled=${ELASTIC_DISK_THRESHOLD_ENABLED:-true}
+    volumes:
+      - ./docker-vol/elasticsearch-1-data:/usr/share/elasticsearch/data
+      - ./docker-vol/elasticsearch-1-logs:/usr/share/elasticsearch/logs
+      - ./secrets/elasticsearch:/usr/share/elasticsearch/config/certs:ro
+      - ./scripts/elasticsearch-init-keystore.sh:/usr/local/bin/elasticsearch-init-keystore.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/elasticsearch-init-keystore.sh"]
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    networks:
+      - kafka-network
     ulimits:
       memlock:
         soft: -1
         hard: -1
-    ports:
-      - "9200:9200"
-      - "9300:9300"
-    volumes:
-      - elasticsearch-data:/usr/share/elasticsearch/data
-    networks:
-      - kafka-network
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"]
+      test: ["CMD-SHELL", "curl -u elastic:${ELASTIC_PASSWORD} -f http://localhost:9200/_cluster/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 60s
+
+  elasticsearch-2:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: elasticsearch-2
+    environment:
+      - node.name=elasticsearch-2
+      - cluster.name=${ELASTIC_CLUSTER_NAME}
+      - discovery.seed_hosts=elasticsearch-1,elasticsearch-3
+      - cluster.initial_master_nodes=elasticsearch-1
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTIC_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.client_authentication=required
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elasticsearch-2.p12
+      - xpack.security.transport.ssl.truststore.path=/usr/share/elasticsearch/config/certs/elasticsearch-2-truststore.p12
+      - cluster.routing.allocation.disk.threshold_enabled=${ELASTIC_DISK_THRESHOLD_ENABLED:-true}
+    volumes:
+      - ./docker-vol/elasticsearch-2-data:/usr/share/elasticsearch/data
+      - ./docker-vol/elasticsearch-2-logs:/usr/share/elasticsearch/logs
+      - ./secrets/elasticsearch:/usr/share/elasticsearch/config/certs:ro
+      - ./scripts/elasticsearch-init-keystore.sh:/usr/local/bin/elasticsearch-init-keystore.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/elasticsearch-init-keystore.sh"]
+    ports:
+      - "9201:9200"
+      - "9301:9300"
+    networks:
+      - kafka-network
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -u elastic:${ELASTIC_PASSWORD} -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  elasticsearch-3:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: elasticsearch-3
+    environment:
+      - node.name=elasticsearch-3
+      - cluster.name=${ELASTIC_CLUSTER_NAME}
+      - discovery.seed_hosts=elasticsearch-1,elasticsearch-2
+      - cluster.initial_master_nodes=elasticsearch-1
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTIC_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.client_authentication=required
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elasticsearch-3.p12
+      - xpack.security.transport.ssl.truststore.path=/usr/share/elasticsearch/config/certs/elasticsearch-3-truststore.p12
+      - cluster.routing.allocation.disk.threshold_enabled=${ELASTIC_DISK_THRESHOLD_ENABLED:-true}
+    volumes:
+      - ./docker-vol/elasticsearch-3-data:/usr/share/elasticsearch/data
+      - ./docker-vol/elasticsearch-3-logs:/usr/share/elasticsearch/logs
+      - ./secrets/elasticsearch:/usr/share/elasticsearch/config/certs:ro
+      - ./scripts/elasticsearch-init-keystore.sh:/usr/local/bin/elasticsearch-init-keystore.sh:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/elasticsearch-init-keystore.sh"]
+    ports:
+      - "9202:9200"
+      - "9302:9300"
+    networks:
+      - kafka-network
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -u elastic:${ELASTIC_PASSWORD} -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
 
   # ============================================================
   # Logstash (Kafka Consumer -> Elasticsearch Producer)
@@ -501,7 +678,9 @@ services:
       - "8084:8083"
     environment:
       # Connect Configuration
-      CONNECT_BOOTSTRAP_SERVERS: kafka-broker-1:29092,kafka-broker-2:29192,kafka-broker-3:29292
+      # Use CLIENT listener (9093) - no client certificates required
+      # BROKER listener (29092) requires mTLS with client certificates
+      CONNECT_BOOTSTRAP_SERVERS: kafka-broker-1:9093,kafka-broker-2:9093,kafka-broker-3:9093
       CONNECT_REST_PORT: 8083
       CONNECT_REST_ADVERTISED_HOST_NAME: kafka-connect-es
       CONNECT_GROUP_ID: kafka-connect-es-group
@@ -607,7 +786,7 @@ services:
       - ./scripts/connector-watchdog.sh:/watchdog.sh:ro
     environment:
       CONNECT_URL: "http://kafka-connect-es:8083"
-      ES_URL: "http://elasticsearch:9200"
+      ES_URL: "http://elasticsearch-1:9200,http://elasticsearch-2:9200,http://elasticsearch-3:9200"
       ES_USERNAME: "elastic"
       ES_PASSWORD: "${ELASTIC_PASSWORD}"
       CONNECTOR_NAME: "elasticsearch-sink-connector"
@@ -622,7 +801,7 @@ services:
     image: curlimages/curl:latest
     container_name: elasticsearch-init
     depends_on:
-      elasticsearch:
+      elasticsearch-1:
         condition: service_healthy
     env_file:
       - .env
@@ -646,9 +825,9 @@ services:
     ports:
       - "5601:5601"
     environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_HOSTS=http://elasticsearch-1:9200
       - ELASTICSEARCH_USERNAME=kibana_system
-      - ELASTICSEARCH_PASSWORD=${ELASTIC_PASSWORD}
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD}
       - XPACK_SECURITY_ENABLED=true
     networks:
       - kafka-network
@@ -680,7 +859,9 @@ services:
     env_file:
       - .env
     environment:
-      - KAFKA_BROKERS=kafka-broker-1:29092,kafka-broker-2:29192,kafka-broker-3:29292
+      # Use CLIENT listener (9093) - no client certificates required
+      # BROKER listener (29092) requires mTLS with client certificates
+      - KAFKA_BROKERS=kafka-broker-1:9093,kafka-broker-2:9093,kafka-broker-3:9093
       - KAFKA_TOPIC=app-logs
       - KAFKA_USER=ceo
       - KAFKA_PASSWORD=${CEO_PASSWORD}
@@ -725,6 +906,10 @@ networks:
     driver: bridge
 
 volumes:
+  # Kafka data volumes now bind-mounted to host for debugging
+  # kafka-broker-1-data: (using bind mount)
+  # kafka-broker-2-data: (using bind mount)
+  # kafka-broker-3-data: (using bind mount)
   postgres-data:
   elasticsearch-data:
   logstash-data:

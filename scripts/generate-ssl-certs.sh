@@ -1,7 +1,11 @@
 #!/bin/bash
 
-# SSL Certificate Generation Script for Kafka Cluster (PKCS12 Format)
-# Generates self-signed CA and PKCS12 keystores for 3 Kafka brokers and clients
+# SSL Certificate Generation Script for Kafka Cluster and Elasticsearch (PKCS12 Format)
+# Generates self-signed CA and PKCS12 keystores for:
+# - 3 Kafka brokers
+# - ZooKeeper
+# - Kafka clients
+# - 3 Elasticsearch nodes
 
 set -e
 
@@ -19,6 +23,7 @@ CA_DIR="$SECRETS_DIR/ca"
 BROKER_DIR="$SECRETS_DIR/brokers"
 ZOOKEEPER_DIR="$SECRETS_DIR/zookeeper"
 CLIENT_DIR="$SECRETS_DIR/clients"
+ELASTICSEARCH_DIR="$SECRETS_DIR/elasticsearch"
 
 # Certificate settings
 VALIDITY_DAYS=3650
@@ -32,7 +37,7 @@ OU="Engineering"
 
 echo "Using SSL password from environment: ${KEYSTORE_PASSWORD:0:5}*** (masked)"
 
-echo "Generating SSL certificates for Kafka cluster with PKCS12 keystores..."
+echo "Generating SSL certificates for Kafka cluster and Elasticsearch with PKCS12 keystores..."
 
 # Cleanup old certificates if exists
 if [ -d "$SECRETS_DIR" ]; then
@@ -41,7 +46,7 @@ if [ -d "$SECRETS_DIR" ]; then
 fi
 
 # Create directories
-mkdir -p "$CA_DIR" "$BROKER_DIR" "$ZOOKEEPER_DIR" "$CLIENT_DIR"
+mkdir -p "$CA_DIR" "$BROKER_DIR" "$ZOOKEEPER_DIR" "$CLIENT_DIR" "$ELASTICSEARCH_DIR"
 echo "Directories created successfully"
 echo ""
 
@@ -193,6 +198,74 @@ rm "$CLIENT_DIR/kafka-client.csr"
 
 echo "Client PKCS12 keystore and truststore generated"
 echo "Client PEM files kept for Python/other clients"
+echo ""
+
+# Step 5: Generate Elasticsearch node PKCS12 keystores (3 nodes)
+echo "Step 5: Generating Elasticsearch node PKCS12 keystores..."
+
+for i in 1 2 3; do
+    NODE_NAME="elasticsearch-$i"
+    echo "  - Generating certificate for $NODE_NAME..."
+    
+    # Generate private key and CSR
+    openssl req -new -newkey rsa:4096 -nodes \
+        -keyout "$ELASTICSEARCH_DIR/$NODE_NAME-key.pem" \
+        -out "$ELASTICSEARCH_DIR/$NODE_NAME.csr" \
+        -subj "/C=$COUNTRY/ST=$STATE/L=$CITY/O=$ORG/OU=$OU/CN=$NODE_NAME"
+    
+    # Create SAN config for this node
+    cat > "$ELASTICSEARCH_DIR/$NODE_NAME-san.cnf" <<EOF
+[req]
+distinguished_name = req_distinguished_name
+req_extensions = v3_req
+
+[req_distinguished_name]
+
+[v3_req]
+subjectAltName = @alt_names
+
+[alt_names]
+DNS.1 = $NODE_NAME
+DNS.2 = localhost
+IP.1 = 127.0.0.1
+EOF
+    
+    # Sign certificate with CA including SAN extension
+    openssl x509 -req \
+        -in "$ELASTICSEARCH_DIR/$NODE_NAME.csr" \
+        -CA "$CA_DIR/ca-cert.pem" \
+        -CAkey "$CA_DIR/ca-key.pem" \
+        -CAcreateserial \
+        -out "$ELASTICSEARCH_DIR/$NODE_NAME-cert.pem" \
+        -days $VALIDITY_DAYS \
+        -extensions v3_req \
+        -extfile "$ELASTICSEARCH_DIR/$NODE_NAME-san.cnf"
+    
+    # Create PKCS12 keystore
+    openssl pkcs12 -export \
+        -in "$ELASTICSEARCH_DIR/$NODE_NAME-cert.pem" \
+        -inkey "$ELASTICSEARCH_DIR/$NODE_NAME-key.pem" \
+        -name $NODE_NAME \
+        -out "$ELASTICSEARCH_DIR/$NODE_NAME.p12" \
+        -passout pass:$KEYSTORE_PASSWORD
+    
+    # Create PKCS12 truststore with CA certificate
+    keytool -keystore "$ELASTICSEARCH_DIR/$NODE_NAME-truststore.p12" \
+        -alias CARoot \
+        -import \
+        -file "$CA_DIR/ca-cert.pem" \
+        -storetype PKCS12 \
+        -storepass $TRUSTSTORE_PASSWORD \
+        -noprompt
+    
+    # Cleanup intermediate files
+    rm "$ELASTICSEARCH_DIR/$NODE_NAME.csr" "$ELASTICSEARCH_DIR/$NODE_NAME-key.pem" "$ELASTICSEARCH_DIR/$NODE_NAME-cert.pem" "$ELASTICSEARCH_DIR/$NODE_NAME-san.cnf"
+    
+    echo "    ✓ $NODE_NAME keystore and truststore generated"
+done
+
+echo "All Elasticsearch node PKCS12 keystores generated"
+echo ""
 
 echo ""
 echo "All SSL certificates and PKCS12 keystores generated successfully!"
@@ -212,6 +285,12 @@ echo "  - secrets/clients/kafka-client.keystore.p12"
 echo "  - secrets/clients/kafka-client.truststore.p12"
 echo "  - secrets/clients/kafka-client-cert.pem"
 echo "  - secrets/clients/kafka-client-key.pem"
+echo "  - secrets/elasticsearch/elasticsearch-1.p12"
+echo "  - secrets/elasticsearch/elasticsearch-1-truststore.p12"
+echo "  - secrets/elasticsearch/elasticsearch-2.p12"
+echo "  - secrets/elasticsearch/elasticsearch-2-truststore.p12"
+echo "  - secrets/elasticsearch/elasticsearch-3.p12"
+echo "  - secrets/elasticsearch/elasticsearch-3-truststore.p12"
 echo ""
 echo "Keystore password: $KEYSTORE_PASSWORD"
 echo "Truststore password: $TRUSTSTORE_PASSWORD"
@@ -221,4 +300,4 @@ echo ""
 echo "Folder structure:"
 tree "$SECRETS_DIR" 2>/dev/null || find "$SECRETS_DIR" -type f 2>/dev/null || echo "Use 'ls -R secrets/' to view structure"
 echo ""
-echo "Next step: Run 'docker-compose up -d' from parent directory to start Kafka with SSL enabled"
+echo "Next step: Run 'docker-compose up -d' from parent directory to start Kafka and Elasticsearch with SSL enabled"

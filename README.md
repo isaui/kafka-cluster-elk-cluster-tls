@@ -1,25 +1,23 @@
-# Kafka Secure Cluster with SSL/TLS + SASL Authentication
+# Kafka Secure Cluster with KRaft Mode + SASL Authentication
 
- Apache Kafka cluster with security: mTLS encryption, SCRAM-SHA-256 authentication, and fine-grained ACL authorization.
+🚀 Apache Kafka cluster running in **KRaft mode** (ZooKeeper-free) with security: TLS encryption, SCRAM-SHA-256 authentication, and fine-grained ACL authorization.
 
 ## Architecture
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                         Kafka Cluster (3 Brokers)                      │
+│                   Kafka KRaft Cluster (3 Combined Nodes)               │
 │   ┌──────────────┐    ┌──────────────┐    ┌──────────────┐           │
-│   │  Broker 1    │    │  Broker 2    │    │  Broker 3    │           │
-│   │  :9093 (SSL) │    │  :9193 (SSL) │    │  :9293 (SSL) │           │
-│   │  SASL_SSL    │    │  SASL_SSL    │    │  SASL_SSL    │           │
+│   │  Broker 1    │◄──▶│  Broker 2    │◄──▶│  Broker 3    │           │
+│   │ Client: 9094 │    │ Client: 9194 │    │ Client: 9294 │           │
+│   │ Controller: │    │ Controller: │    │ Controller: │           │
+│   │   19093      │    │   19193      │    │   19293      │           │
+│   │ (SASL_SSL)   │    │ (SASL_SSL)   │    │ (SASL_SSL)   │           │
 │   └──────────────┘    └──────────────┘    └──────────────┘           │
-│          │                    │                    │                   │
+│          ▲                    ▲                    ▲                   │
+│          │    KRaft Quorum    │    (Raft Protocol) │                   │
 │          └────────────────────┴────────────────────┘                   │
-│                               │                                        │
-│                        ┌──────▼──────┐                                │
-│                        │  ZooKeeper  │                                │
-│                        │  :2281 (SSL)│                                │
-│                        │  mTLS + SASL│                                │
-│                        └─────────────┘                                │
+│                     No ZooKeeper Required! 🎉                          │
 └────────────────────────────────────────────────────────────────────────┘
                                │
         ┌──────────────────────┼──────────────────────┐
@@ -44,28 +42,44 @@
 
 ## Security Features
 
-### 1. **SSL/TLS Encryption**
-- All traffic encrypted with TLS 1.3
-- Mutual TLS (mTLS) authentication between brokers and ZooKeeper
-- X.509 certificates with custom CA
-- PKCS12 keystores and truststores
+### 1. **KRaft Mode (ZooKeeper-Free)**
+- ✅ Simplified architecture - no external coordination service
+- ✅ Improved scalability and faster metadata operations
+- ✅ Raft-based consensus for metadata management
+- ✅ Combined broker+controller nodes (process.roles=broker,controller)
 
-### 2. **SASL Authentication**
-- SCRAM-SHA-256 for client authentication
-- Credentials stored securely in ZooKeeper
+### 2. **Multi-Layer Listener Security**
+
+**CONTROLLER Listener** (Internal - Port 19093)
+- Protocol: SASL_SSL with PLAIN + mTLS
+- Authentication: PLAIN (KRaft limitation - SCRAM not supported for controller)
+- Encryption: TLS with mutual certificate verification
+- Exposure: Not exposed to host - Docker network only
+
+**BROKER Listener** (Inter-broker - Port 29092)
+- Protocol: SASL_SSL with SCRAM + mTLS  
+- Authentication: SCRAM-SHA-256 (strong hashed credentials)
+- Encryption: TLS with mutual certificate verification
+- Exposure: Not exposed to host - Docker network only
+
+**CLIENT Listeners** (External - Ports 9094, 9194, 9294)
+- Protocol: SASL_SSL (one-way TLS)
+- Authentication: SCRAM-SHA-256
+- Encryption: TLS (server-side certificates only)
+- Exposure: Exposed to host machine for client access
+
+### 3. **SCRAM-SHA-256 Authentication**
+- Credentials stored securely in KRaft metadata
+- Bootstrap during kafka-storage format phase
 - No plaintext passwords in config files
 - Dynamic password injection via environment variables
 
-### 3. **Fine-Grained ACLs**
+### 4. **Fine-Grained ACLs**
 - Topic-level access control
 - Role-based permissions (CEO, Manager, Junior)
 - Consumer group restrictions
 - Cluster operation controls
-
-### 4. **ZooKeeper Security**
-- SSL-only connections (port 2281)
-- SASL DIGEST-MD5 authentication
-- Docker network isolation
+- StandardAuthorizer for KRaft mode
 
 ### 5. **Kafka UI Authentication**
 - Login form authentication
@@ -96,10 +110,11 @@ nano .env
 ### 2. Generate SSL Certificates
 
 ```bash
-# Generate CA, broker, ZooKeeper, and client certificates
+# Generate CA, broker, and client certificates
 bash scripts/generate-ssl-certs.sh
 
 # Certificates will be created in ./secrets/ directory
+# Note: No ZooKeeper certificates needed in KRaft mode!
 ```
 
 ### 3. Start Kafka Cluster
@@ -118,15 +133,16 @@ docker-compose ps
 ### 4. Verify Setup
 
 ```bash
-# Check ZooKeeper
-docker exec zookeeper zkServer.sh status
+# Check KRaft cluster status
+docker exec kafka-broker-1 kafka-metadata quorum --bootstrap-server kafka-broker-1:9093 \
+  --command-config /tmp/admin.properties describe --status
 
 # Check Kafka brokers
-docker exec kafka-broker-1 kafka-broker-api-versions --bootstrap-server localhost:9093 \
+docker exec kafka-broker-1 kafka-broker-api-versions --bootstrap-server localhost:9094 \
   --command-config /tmp/admin.properties
 
 # View ACLs
-docker exec kafka-acl-setup kafka-acls --bootstrap-server kafka-broker-1:29092 \
+docker exec kafka-acl-setup kafka-acls --bootstrap-server kafka-broker-1:9093 \
   --command-config /tmp/admin.properties --list
 ```
 
@@ -198,6 +214,9 @@ python3 scripts/test-acl-permissions.py
 Create `.env` file with the following variables:
 
 ```bash
+# KRaft Cluster Configuration
+CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk  # Generate with: docker run --rm confluentinc/cp-kafka:8.1.0 kafka-storage random-uuid
+
 # Admin credentials
 KAFKA_ADMIN_PASS=your-admin-password
 
@@ -695,28 +714,36 @@ docker exec kafka-connect-watchdog curl -s http://elasticsearch:9200/_cluster/he
 ### Brokers won't start
 
 ```bash
-# Check ZooKeeper logs
-docker-compose logs zookeeper
+# Check format-init logs (KRaft storage formatting)
+docker-compose logs kafka-format-init
 
 # Check broker logs
 docker-compose logs kafka-broker-1
 
-# Common issue: SCRAM credentials not initialized
-docker-compose logs kafka-init
+# Common issue: CLUSTER_ID not set in .env
+grep CLUSTER_ID .env
+
+# Common issue: Storage already formatted with different cluster ID
+# Solution: Clean volumes and restart
+docker-compose down -v
+docker-compose up -d
 ```
 
 ### Authentication failures
 
 ```bash
-# Verify SCRAM users in ZooKeeper
+# Verify SCRAM users in KRaft metadata
 docker exec kafka-broker-1 kafka-configs \
-  --zookeeper zookeeper:2281 \
-  --zk-tls-config-file /tmp/zk-tls.properties \
+  --bootstrap-server kafka-broker-1:9093 \
+  --command-config /tmp/admin.properties \
   --describe \
   --entity-type users
 
 # Check JAAS config
 docker exec kafka-broker-1 cat /tmp/kafka_server_jaas.conf
+
+# Verify SCRAM credentials were added during format
+docker-compose logs kafka-format-init | grep "SCRAM"
 ```
 
 ### Certificate issues
@@ -749,18 +776,19 @@ docker-compose logs kafka-acl-setup
 
 ```
 kafka/
-├── docker-compose.yml                    # Main orchestration file
+├── docker-compose.yml                    # Main orchestration file (KRaft mode)
 ├── .env                                  # Environment variables (git-ignored)
 ├── .env.example                         # Template for .env
 ├── README.md                            # This file
+├── SECURITY_CONFIG.md                   # Security architecture documentation
+├── TESTING_GUIDE.md                     # Testing and verification guide
 ├── config/
-│   ├── kafka_server_jaas.conf          # Kafka JAAS template
-│   ├── zookeeper_jaas.conf             # ZooKeeper JAAS template
+│   ├── kafka_server_jaas.conf          # Kafka JAAS template (broker/client)
 │   └── kafka-connect/
 │       └── elasticsearch-sink.json      # ES sink connector config
 ├── scripts/
 │   ├── generate-ssl-certs.sh           # SSL certificate generator
-│   ├── bootstrap-scram-users.sh        # SCRAM user initialization
+│   ├── format-all-brokers.sh           # KRaft storage formatter with SCRAM
 │   ├── setup-acls.sh                   # ACL configuration
 │   ├── setup-elasticsearch-sink.sh     # ES connector deployment
 │   ├── setup-elasticsearch-users.sh    # ES user setup
@@ -770,26 +798,33 @@ kafka/
 ├── docker/
 │   ├── kafka-connect/
 │   │   └── Dockerfile                  # Kafka Connect with ES plugin
-│   ├── debezium-connect/
-│   │   └── Dockerfile                  # Debezium Connect for CDC
 │   └── watchdog/
 │       └── Dockerfile                  # Watchdog service image
+├── docker-vol/                          # KRaft storage (bind-mounted)
+│   ├── broker-1-data/
+│   ├── broker-2-data/
+│   └── broker-3-data/
 └── secrets/                            # SSL certificates (auto-generated)
+    ├── ca/                              # Certificate Authority
+    ├── brokers/                         # Broker keystores & truststores
+    └── clients/                         # Client certificates
 ```
 
 ## Startup Sequence
 
-1. **ZooKeeper** starts with SSL + SASL
-2. **kafka-init** bootstraps SCRAM users (admin, ceo, manager, freshgraduate, connector, debezium)
-3. **Kafka Brokers** start with SASL authentication
-4. **kafka-acl-setup** configures topic ACLs for all users
-5. **Elasticsearch** starts with X-Pack security
-6. **elasticsearch-init** creates connector user in ES
-7. **Kafka Connect ES** starts with Confluent ES sink connector
-8. **kafka-connect-es-setup** deploys elasticsearch-sink-connector
-9. **kafka-connect-watchdog** monitors connector health and auto-restarts tasks
-10. **Debezium Connect** starts for PostgreSQL CDC (optional)
-11. **Kafka UI** connects for monitoring
+1. **kafka-format-init** formats KRaft storage with SCRAM credentials (admin, kafka, ceo, manager, freshgraduate, connector, debezium)
+2. **Kafka Brokers (1, 2, 3)** start in KRaft mode with:
+   - Combined broker+controller roles
+   - SASL_SSL authentication (SCRAM for clients, PLAIN for controller)
+   - mTLS for inter-broker and controller communication
+3. **kafka-acl-setup** configures topic ACLs for all users
+4. **Elasticsearch** starts with X-Pack security
+5. **elasticsearch-init** creates connector user in ES
+6. **Kafka Connect ES** starts with Confluent ES sink connector
+7. **kafka-connect-es-setup** deploys elasticsearch-sink-connector
+8. **kafka-connect-watchdog** monitors connector health and auto-restarts tasks
+9. **Debezium Connect** starts for PostgreSQL CDC (optional)
+10. **Kafka UI** connects for monitoring (KRaft mode - no ZooKeeper needed)
 
 ## Security Best Practices
 

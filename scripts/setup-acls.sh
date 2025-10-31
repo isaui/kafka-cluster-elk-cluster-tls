@@ -5,19 +5,27 @@ echo "Waiting for Kafka brokers to be ready..."
 sleep 15
 
 echo "============================================================"
-echo "Setting up ACLs for Finance Team"
+echo "Setting up ACLs for Finance Team (KRaft Mode)"
+echo "============================================================"
+echo "Note: ACL commands work the same in KRaft mode"
+echo "      Metadata is now stored in Kafka itself, not ZooKeeper"
 echo "============================================================"
 
-BOOTSTRAP_SERVER="kafka-broker-1:29092"
+BOOTSTRAP_SERVER="kafka-broker-1:9093"
 
 # Create temporary config file with SASL + SSL credentials
-# Port 29092 uses SASL_SSL protocol - requires authentication + encryption!
+# Port 9093 (CLIENT listener) uses SASL_SSL WITHOUT mTLS - simpler for admin clients!
+# Port 29092 (BROKER listener) uses SASL_SSL WITH mTLS - for inter-broker only
 cat > /tmp/admin.properties <<EOF
 security.protocol=SASL_SSL
 sasl.mechanism=SCRAM-SHA-256
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="admin" password="${KAFKA_ADMIN_PASS}";
+
+# Server verification (truststore)
 ssl.truststore.location=/etc/kafka/secrets/kafka-broker-1.truststore.p12
 ssl.truststore.password=${KAFKA_SSL_PASSWORD}
+
+# Note: No keystore needed - CLIENT listener doesn't require client certificates
 EOF
 
 COMMAND_CONFIG="--command-config /tmp/admin.properties"

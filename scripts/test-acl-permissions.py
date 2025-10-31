@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """
 Test ACL Permissions for Finance Users
+
+NOTE: This script uses CLIENT_EXTERNAL listener (localhost:9094, 9194, 9294)
+      Docker containers use CLIENT_DOCKER listener (kafka-broker-N:9093, 9193, 9293)
 """
 from kafka import KafkaProducer, KafkaConsumer
 from kafka.errors import KafkaError, TopicAuthorizationFailedError
@@ -11,7 +14,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SSL_CONFIGS = {
-    'bootstrap_servers': 'localhost:9093',
+    # Use CLIENT_EXTERNAL listener (localhost:9094) - for host machine access
+    # CLIENT_DOCKER listener (kafka-broker-1:9093) is for Docker network
+    'bootstrap_servers': 'localhost:9094',
     'security_protocol': 'SASL_SSL',
     'sasl_mechanism': 'SCRAM-SHA-256',
     'ssl_check_hostname': False,

@@ -10,7 +10,7 @@ set -euo pipefail
 # Configuration
 # ============================================================
 CONNECT_URL="${CONNECT_URL:-http://kafka-connect-es:8083}"
-ES_URL="${ES_URL:-http://elasticsearch:9200}"
+ES_URL="${ES_URL:-http://elasticsearch-1:9200}"
 ES_USERNAME="${ES_USERNAME:-elastic}"
 ES_PASSWORD="${ES_PASSWORD:-}"
 CONNECTOR_NAME="${CONNECTOR_NAME:-elasticsearch-sink-connector}"
@@ -48,21 +48,28 @@ check_es_health() {
     auth_flag="-u $ES_USERNAME:$ES_PASSWORD"
   fi
   
-  # Try to get cluster health
-  health_response=$(curl -s -f $auth_flag "$ES_URL/_cluster/health" 2>/dev/null || echo "")
+  # Split comma-separated URLs and try each one
+  IFS=',' read -ra ES_URLS <<< "$ES_URL"
+  for es_url in "${ES_URLS[@]}"; do
+    # Trim whitespace
+    es_url=$(echo "$es_url" | xargs)
+    
+    # Try to get cluster health
+    health_response=$(curl -s -f $auth_flag "$es_url/_cluster/health" 2>/dev/null || echo "")
+    
+    if [[ -z "$health_response" ]]; then
+      continue  # Try next URL
+    fi
+    
+    # Parse status (green or yellow = healthy)
+    status=$(echo "$health_response" | jq -r '.status' 2>/dev/null || echo "unknown")
+    
+    if [[ "$status" == "green" ]] || [[ "$status" == "yellow" ]]; then
+      return 0  # Healthy
+    fi
+  done
   
-  if [[ -z "$health_response" ]]; then
-    return 1  # ES unreachable
-  fi
-  
-  # Parse status (green or yellow = healthy)
-  status=$(echo "$health_response" | jq -r '.status' 2>/dev/null || echo "unknown")
-  
-  if [[ "$status" == "green" ]] || [[ "$status" == "yellow" ]]; then
-    return 0  # Healthy
-  fi
-  
-  return 1  # Red or unknown
+  return 1  # All URLs failed
 }
 
 get_connector_status() {

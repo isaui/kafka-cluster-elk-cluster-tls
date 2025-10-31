@@ -7,49 +7,47 @@ echo "Elasticsearch User Setup"
 echo "======================================================"
 
 # Wait for Elasticsearch to be ready
-echo "Waiting for Elasticsearch to be ready..."
-for i in $(seq 1 30); do
-    if curl -s -u "elastic:${ELASTIC_PASSWORD}" http://elasticsearch:9200/_cluster/health > /dev/null 2>&1; then
-        echo "[SUCCESS] Elasticsearch is ready!"
-        break
-    fi
-    echo "  Attempt $i/30 - Elasticsearch not ready yet, waiting 5s..."
-    sleep 5
+echo ""
+echo "Waiting for Elasticsearch availability..."
+until curl -s http://elasticsearch-1:9200 | grep -q "missing authentication credentials"; do
+    echo "  Elasticsearch not ready yet, waiting 10s..."
+    sleep 10
 done
+echo "[SUCCESS] Elasticsearch is ready!"
+
+# Wait for all 3 nodes to join the cluster
+echo ""
+echo "Waiting for all 3 nodes to join cluster..."
+until [ $(curl -s -u "elastic:${ELASTIC_PASSWORD}" http://elasticsearch-1:9200/_cat/nodes 2>/dev/null | wc -l) -eq 3 ]; do
+    node_count=$(curl -s -u "elastic:${ELASTIC_PASSWORD}" http://elasticsearch-1:9200/_cat/nodes 2>/dev/null | wc -l)
+    echo "  Current nodes: ${node_count}/3, waiting 10s..."
+    sleep 10
+done
+echo "[SUCCESS] All 3 nodes have joined the cluster!"
 
 # Set password for kibana_system user (built-in)
 echo ""
 echo "Setting password for kibana_system user..."
-response=$(curl -s -w "\n%{http_code}" -X POST "http://elasticsearch:9200/_security/user/kibana_system/_password" \
+until curl -s -X POST "http://elasticsearch-1:9200/_security/user/kibana_system/_password" \
     -u "elastic:${ELASTIC_PASSWORD}" \
     -H "Content-Type: application/json" \
-    -d "{\"password\":\"${ELASTIC_PASSWORD}\"}")
-
-http_code=$(echo "$response" | tail -n 1)
-if [ "$http_code" -eq 200 ]; then
-    echo "[SUCCESS] kibana_system password configured!"
-else
-    echo "[WARNING] HTTP $http_code - kibana_system password may already be set"
-fi
+    -d "{\"password\":\"${KIBANA_PASSWORD}\"}" | grep -q "^{}"; do
+    echo "  Retrying password set, waiting 10s..."
+    sleep 10
+done
+echo "[SUCCESS] kibana_system password configured!"
 
 # Create connector_writer user with permissions to write to indexes
 echo ""
-echo "Creating connector_writer user..."
-response=$(curl -s -w "\n%{http_code}" -X POST "http://elasticsearch:9200/_security/user/${CONNECTOR_USER}" \
+echo "Creating ${CONNECTOR_USER} user..."
+until curl -s -X POST "http://elasticsearch-1:9200/_security/user/${CONNECTOR_USER}" \
     -u "elastic:${ELASTIC_PASSWORD}" \
     -H "Content-Type: application/json" \
-    -d "{
-      \"password\": \"${CONNECTOR_PASSWORD}\",
-      \"roles\": [\"superuser\"]
-    }"
-)
-
-http_code=$(echo "$response" | tail -n 1)
-if [ "$http_code" -eq 200 ] || [ "$http_code" -eq 201 ]; then
-    echo "[SUCCESS] ${CONNECTOR_USER} user created!"
-else
-    echo "[WARNING] HTTP $http_code - ${CONNECTOR_USER} user may already exist"
-fi
+    -d "{\"password\":\"${CONNECTOR_PASSWORD}\",\"roles\":[\"superuser\"]}" | grep -q "created"; do
+    echo "  Retrying user creation, waiting 10s..."
+    sleep 10
+done
+echo "[SUCCESS] ${CONNECTOR_USER} user created!"
 
 echo ""
 echo "=========================================="

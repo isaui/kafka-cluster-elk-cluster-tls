@@ -5,7 +5,7 @@
     "tasks.max": "1",
     "topics": "db-audit.audit.user_activities,db-audit.audit.transaction_logs,db-audit.audit.system_events,app-logs",
     
-    "connection.url": "http://elasticsearch:9200",
+    "connection.url": "http://elasticsearch-1:9200,http://elasticsearch-2:9200,http://elasticsearch-3:9200",
     "connection.username": "elastic",
     "connection.password": "__ELASTIC_PASSWORD__",
     
