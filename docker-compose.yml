@@ -395,7 +395,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - ./docker-vol/postgres-data:/var/lib/postgresql/data
       - ./config/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks:
       - kafka-network
@@ -403,7 +403,31 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      start_period: 60s
+      retries: 10
+  
+  postgres-sink:
+    image: postgres:15-alpine
+    container_name: postgres-sink
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_SINK_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_SINK_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_SINK_DB}
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./docker-vol/postgres-sink-data:/var/lib/postgresql/data
+      - ./config/postgres-sink-logstash/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - kafka-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SINK_USER} -d ${POSTGRES_SINK_DB}"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 10
 
   # ============================================================
   # Debezium Connect (CDC for PostgreSQL)
@@ -629,32 +653,36 @@ services:
   # Logstash (Kafka Consumer -> Elasticsearch Producer)
   # Commented out. Use Kafka Connect Elasticsearch Sink instead.
   # ============================================================
-  # logstash:
-  #   image: docker.elastic.co/logstash/logstash:8.11.0
-  #   container_name: logstash
-  #   depends_on:
-  #     elasticsearch-init:
-  #       condition: service_completed_successfully
-  #     kafka-acl-setup:
-  #       condition: service_completed_successfully
-  #   env_file:
-  #     - .env
-  #   ports:
-  #     - "9600:9600"
-  #     - "5044:5044"
-  #   environment:
-  #     - XPACK_MONITORING_ENABLED=false
-  #     - CONNECTOR_USER=${CONNECTOR_USER}
-  #     - CONNECTOR_PASSWORD=${CONNECTOR_PASSWORD}
-  #     - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
-  #     - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
-  #   volumes:
-  #     - ./config/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml
-  #     - ./config/logstash/pipeline:/usr/share/logstash/pipeline:ro
-  #     - ./secrets/brokers:/usr/share/logstash/config/certs:ro
-  #     - logstash-data:/usr/share/logstash/data
-  #   networks:
-  #     - kafka-network
+  logstash:
+    build:
+      context: ./docker/logstash
+      dockerfile: Dockerfile
+    container_name: logstash
+    depends_on:
+      elasticsearch-init:
+        condition: service_completed_successfully
+      kafka-acl-setup:
+        condition: service_completed_successfully
+      postgres-sink:
+        condition: service_healthy
+    env_file:
+      - .env
+    ports:
+      - "9600:9600"
+      - "5044:5044"
+    environment:
+      - XPACK_MONITORING_ENABLED=false
+      - CONNECTOR_USER=${CONNECTOR_USER}
+      - CONNECTOR_PASSWORD=${CONNECTOR_PASSWORD}
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - KAFKA_SSL_PASSWORD=${KAFKA_SSL_PASSWORD}
+    volumes:
+      - ./config/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml
+      - ./config/logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./secrets/brokers:/usr/share/logstash/config/certs:ro
+      - ./docker-vol/logstash-data:/usr/share/logstash/data
+    networks:
+      - kafka-network
   # ============================================================
   # Kafka Connect for Elasticsearch Sink (Replaces Logstash)
   # Provides transactional guarantee: commit ONLY after ES write success
@@ -904,12 +932,3 @@ services:
 networks:
   kafka-network:
     driver: bridge
-
-volumes:
-  # Kafka data volumes now bind-mounted to host for debugging
-  # kafka-broker-1-data: (using bind mount)
-  # kafka-broker-2-data: (using bind mount)
-  # kafka-broker-3-data: (using bind mount)
-  postgres-data:
-  elasticsearch-data:
-  logstash-data:

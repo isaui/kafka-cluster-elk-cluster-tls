@@ -355,14 +355,14 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --add \
   --allow-principal "User:connector" \
   --operation Read \
-  --group 'connector-consumer-group'
+  --group '*'
 
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   $COMMAND_CONFIG \
   --add \
   --allow-principal "User:connector" \
   --operation Describe \
-  --group 'connector-consumer-group'
+  --group '*'
 
 echo "✅ ACLs for connector configured (literal + prefixed patterns)"
 
@@ -401,7 +401,7 @@ kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
   --add \
   --allow-principal "User:connector" \
   --operation All \
-  --group 'kafka-connect-es-group'
+  --group '*'
 
 # Allow ALL consumer groups starting with 'connect-' (for connector consumer groups)
 kafka-acls --bootstrap-server $BOOTSTRAP_SERVER \
